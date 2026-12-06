@@ -9,9 +9,25 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
+import pytest
+
+import sources.github
 from sources.github import StarHistory
 
 TODAY = date(2026, 7, 30)
+
+
+class _FrozenDate(date):
+    @classmethod
+    def today(cls):
+        return TODAY
+
+
+@pytest.fixture(autouse=True)
+def _frozen_today(monkeypatch):
+    """save() prunes against the clock, so the clock has to be TODAY too.
+    Without this the tests fail once the real date is keep_days past TODAY."""
+    monkeypatch.setattr(sources.github, "date", _FrozenDate)
 
 
 def test_a_repo_we_have_never_seen_has_no_measured_velocity(tmp_path):
