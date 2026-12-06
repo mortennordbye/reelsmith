@@ -120,7 +120,7 @@ setup: you keep the veto, and you never touch a file.
 
 **Unattended.** `python main.py --post` renders and publishes in one run. The
 scheduled nightly on the render host renders and enqueues instead; how it runs
-is described in `CLAUDE.md` under *The nightly run is not in this repo*.
+is described in `docs/publishing.md` under *The nightly run is not in this repo*.
 
 All three need the same thing to be true: **nothing starts the cooldown except
 posting.** A video you looked at and rejected should not burn that repo for a
