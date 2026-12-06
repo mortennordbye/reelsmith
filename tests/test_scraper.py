@@ -9,6 +9,7 @@ from itertools import islice
 import pytest
 from conftest import candidate
 
+import sources.github
 from config import Settings
 from pipeline import scraper
 from pipeline.scraper import (
@@ -600,9 +601,19 @@ class _FakeGitHub:
         return "29"
 
 
+class _FrozenDate(date):
+    @classmethod
+    def today(cls):
+        return TODAY
+
+
 @pytest.fixture
 def _discovery(monkeypatch, tmp_path):
     """Discovery with the network and the real data/ removed."""
+    # Discovery runs on TODAY, but StarHistory.save() prunes against the
+    # clock. Freeze it, or the snapshots expire once the real date passes
+    # TODAY plus keep_days.
+    monkeypatch.setattr(sources.github, "date", _FrozenDate)
     monkeypatch.setattr(Settings, "data_dir", property(lambda self: tmp_path))
     monkeypatch.setattr(scraper.gateway, "fetch_covered", lambda cfg: {})
     monkeypatch.setattr(scraper.gateway, "fetch_rendered", lambda cfg: set())
