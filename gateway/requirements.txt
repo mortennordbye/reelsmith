@@ -17,7 +17,7 @@ certifi==2026.11.20
     #   httpx
 click==8.5.1
     # via uvicorn
-fastapi==0.165.0
+fastapi==0.165.2
     # via -r gateway/requirements.in
 h11==0.16.0
     # via
@@ -27,9 +27,9 @@ httpcore==1.0.9
     # via httpx
 httptools==0.9.0
     # via -r gateway/requirements.in
-httpx==0.28.1
+httpx==0.29.0
     # via -r gateway/requirements.in
-idna==3.20
+idna==3.21
     # via
     #   anyio
     #   httpx
@@ -37,7 +37,7 @@ jinja2==3.1.6
     # via -r gateway/requirements.in
 markupsafe==3.0.4
     # via jinja2
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.1
     # via fastapi
 prometheus-client==0.26.0
     # via -r gateway/requirements.in
@@ -48,7 +48,7 @@ pydantic==2.14.4
     #   pydantic-settings
 pydantic-core==2.50.5
     # via pydantic
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
     # via -r gateway/requirements.in
 python-dotenv==1.2.4
     # via pydantic-settings
@@ -72,7 +72,7 @@ typing-inspection==0.4.5
     #   pydantic-settings
 tzdata==2026.6
     # via -r gateway/requirements.in
-uvicorn==0.54.0
+uvicorn==0.56.0
     # via -r gateway/requirements.in
 uvloop==0.23.0
     # via -r gateway/requirements.in
