@@ -643,6 +643,9 @@ async def list_queue(
                 "published_at": row["published_at"],
                 "recipe": row["recipe"],
                 "failure": row["failure"],
+                # So the Mac can keep trial reposts out of the --max-queue
+                # count and out of --history's "last publish wins".
+                "trial": bool(row["trial"]),
             }
             for row in rows
         ]

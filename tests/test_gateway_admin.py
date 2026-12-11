@@ -2094,6 +2094,8 @@ async def test_a_trial_is_queued_for_instagram(client):
     queued = await queue(http, approved=True, trial=True)
     row = await db.get_queued(app.state.db, queued["id"])
     assert row["trial"] == 1
+    listed = (await http.get("/api/queue", headers=AUTH)).json()["queue"]
+    assert [r["trial"] for r in listed] == [True]
 
 
 async def test_a_trial_for_a_youtube_channel_is_refused(client):
