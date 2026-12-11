@@ -272,6 +272,9 @@ class QueueSubmission(BaseModel):
     approved: bool = False
     # Pins this post to a wall-clock time instead of the next free slot.
     slot_override: datetime | None = None
+    # A past video posted again as an Instagram Trial Reel, shown only to
+    # non-followers. It goes out on a `kind=trial` slot and nowhere else.
+    trial: bool = False
 
     @field_validator("link")
     @classmethod

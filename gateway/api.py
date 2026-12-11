@@ -567,6 +567,18 @@ async def enqueue(request: Request, body: QueueSubmission) -> Queued:
         if name and not (media_dir / name).is_file():
             raise HTTPException(status_code=400, detail=f"no uploaded media named {name!r}")
 
+    if body.trial:
+        # Trial Reels exist on Instagram only. Refused here rather than at
+        # publish time, where it would fail days later with nobody watching.
+        account = await db.get_account(request.app.state.db, body.account_id)
+        platform = str(account["platform"] or db.PLATFORM_INSTAGRAM) if account else ""
+        if platform != db.PLATFORM_INSTAGRAM:
+            raise HTTPException(
+                status_code=400,
+                detail="a trial needs an Instagram destination, not "
+                f"{platform or 'an unknown account'}",
+            )
+
     if not cfg.scheduler_enabled:
         # Accepted anyway, because refusing would strand a video that is already
         # uploaded. Said plainly, because a queue nothing drains looks identical
@@ -587,6 +599,7 @@ async def enqueue(request: Request, body: QueueSubmission) -> Queued:
         title=body.title,
         recipe=body.recipe,
         hook=body.hook,
+        trial=body.trial,
     )
     state = db.QUEUE_APPROVED if body.approved else db.QUEUE_DRAFT
     detail = (
@@ -871,6 +884,10 @@ async def list_results(
                 # rather than looked up on the asking machine, which is how a
                 # hook that never shipped got reported as the one that scored.
                 "hook": row["hook"],
+                # A trial repost reached non-followers only, so its numbers are
+                # a different audience's. Callers that learn from the results
+                # leave these out; `--cohorts trial` compares them.
+                "trial": bool(row["trial"]),
                 "views": reading["views"],
                 "reach": reading["reach"],
                 "skip_rate": reading["skip_rate"],

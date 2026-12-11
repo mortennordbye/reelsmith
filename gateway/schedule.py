@@ -35,6 +35,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 DEFAULT_GRACE_MINUTES = 90
 
 
+def _get(row: Any, key: str, default: Any) -> Any:
+    """A column that older rows and test doubles may not carry."""
+    try:
+        value = row[key]
+    except (KeyError, IndexError):
+        return default
+    return default if value is None else value
+
+
 @dataclass(frozen=True)
 class Slot:
     """A schedule_slots row, with the parsing done once."""
@@ -46,6 +55,9 @@ class Slot:
     tz: str
     jitter_minutes: int
     days: frozenset[int]  # ISO weekdays, 1=Monday. Empty means every day.
+    # A trial slot publishes only trial reposts (db v25), every other slot only
+    # the rest.
+    trial: bool = False
 
     @classmethod
     def from_row(cls, row: Any) -> Slot:
@@ -57,6 +69,7 @@ class Slot:
             tz=str(row["tz"] or "UTC"),
             jitter_minutes=int(row["jitter_minutes"] or 0),
             days=parse_days(row["days"]),
+            trial=bool(_get(row, "trial", 0)),
         )
 
     @property
@@ -75,7 +88,8 @@ class Slot:
     def describe(self) -> str:
         when = f"{self.hour:02d}:{self.minute:02d}"
         jitter = f" plus or minus {self.jitter_minutes}m" if self.jitter_minutes else ""
-        return f"{when} {self.tz}{jitter}, {self.day_names}"
+        kind = ", trials only" if self.trial else ""
+        return f"{when} {self.tz}{jitter}, {self.day_names}{kind}"
 
 
 _DAY_NAMES = {1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun"}
@@ -236,6 +250,10 @@ class SlotSpec:
     # both is a contradiction rather than a narrowing, and guessing which half
     # was meant is how a post lands somewhere nobody asked for.
     brand: str = ""
+    # `kind=trial`: the slot publishes only trial reposts, and only on the
+    # Instagram destinations of a brand, since Trial Reels are an Instagram
+    # feature and a trial slot anywhere else would only ever starve.
+    trial: bool = False
 
 
 class SlotSpecError(ValueError):
@@ -253,8 +271,10 @@ def parse_slots(raw: str, *, default_tz: str = "UTC", default_jitter: int = 15) 
         12:00
         19:30 Europe/Oslo account=UCq0Ff3lJ7dK2sWnEv8mXtLp
         08:10 Europe/Oslo brand=thenightlybuild
+        16:10 Europe/Oslo brand=thenightlybuild kind=trial
 
-    Only the time is required. `days` is ISO weekdays, 1 for Monday, and
+    Only the time is required. `kind=trial` makes a slot that publishes only
+    trial reposts, on Instagram destinations only. `days` is ISO weekdays, 1 for Monday, and
     leaving it out means every day. A `#` starts a comment, because a schedule
     is exactly the kind of config someone wants to leave a note on.
 
@@ -293,7 +313,7 @@ def parse_slots(raw: str, *, default_tz: str = "UTC", default_jitter: int = 15) 
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             raise SlotSpecError(f"{line!r}: {clock!r} is out of range")
 
-        tz, jitter, days, account, brand = default_tz, default_jitter, "", "", ""
+        tz, jitter, days, account, brand, trial = default_tz, default_jitter, "", "", "", False
         for token in parts[1:]:
             key, sep, value = token.partition("=")
             if not sep:
@@ -306,6 +326,10 @@ def parse_slots(raw: str, *, default_tz: str = "UTC", default_jitter: int = 15) 
                 brand = value.strip()
                 if not brand:
                     raise SlotSpecError(f"{line!r}: brand= named nothing")
+            elif key == "kind":
+                if value not in ("trial", "post"):
+                    raise SlotSpecError(f"{line!r}: kind={value!r} is not trial or post")
+                trial = value == "trial"
             elif key == "jitter":
                 try:
                     jitter = max(0, int(value))
@@ -343,6 +367,7 @@ def parse_slots(raw: str, *, default_tz: str = "UTC", default_jitter: int = 15) 
                 days=days,
                 account=account,
                 brand=brand,
+                trial=trial,
             )
         )
     return specs

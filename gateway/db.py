@@ -29,7 +29,7 @@ import aiosqlite
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 # One statement block per version. To change the schema, append a new entry and
 # bump SCHEMA_VERSION; never edit an entry that has shipped.
@@ -648,6 +648,15 @@ _MIGRATIONS: tuple[str, ...] = (
         updated_at  TEXT NOT NULL
     );
     CREATE INDEX runs_by_brand ON runs (brand, started_at);
+    """,
+    # 25. Trial reposts. A trial row is a past video posted again as an
+    # Instagram Trial Reel, which Meta shows only to non-followers. It has a
+    # lane of its own: a slot marked trial takes only trial rows and every other
+    # slot skips them, so a repost never takes the place of tonight's render and
+    # a fresh video never goes out as a trial nobody's followers see.
+    """
+    ALTER TABLE queued_posts ADD COLUMN trial INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE schedule_slots ADD COLUMN trial INTEGER NOT NULL DEFAULT 0;
     """,
 )
 
@@ -1563,6 +1572,7 @@ async def enqueue_post(
     title: str = "",
     recipe: str = "",
     hook: str = "",
+    trial: bool = False,
 ) -> int:
     """Put a rendered video in the line. Returns its queue id.
 
@@ -1588,8 +1598,8 @@ async def enqueue_post(
         INSERT INTO queued_posts
             (account_id, state, video_name, cover_name, caption, repo_full_name,
              keyword, link, slot_override, position, created_at, title, recipe,
-             hook)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             hook, trial)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             account_id,
@@ -1606,6 +1616,7 @@ async def enqueue_post(
             title,
             recipe,
             hook,
+            int(trial),
         ),
     ) as cur:
         queued_id = int(cur.lastrowid or 0)
@@ -1706,13 +1717,20 @@ async def claim_queued(conn: aiosqlite.Connection, queued_id: int) -> bool:
 
 
 async def next_approved(
-    conn: aiosqlite.Connection, account_id: str, *, before: datetime | None = None
+    conn: aiosqlite.Connection,
+    account_id: str,
+    *,
+    before: datetime | None = None,
+    trial: bool = False,
 ) -> Mapping[str, Any] | None:
     """The post a due slot should take.
 
     A pinned post wins if its time has come, because pinning is an explicit
     instruction and the queue order is only a default. Otherwise it is the head
     of the line.
+
+    `trial` picks the lane: a trial slot takes only trial rows and every other
+    slot only the rest, so neither kind can take the other's turn.
     """
     moment = iso(before or now())
     pinned = await _one(
@@ -1720,11 +1738,11 @@ async def next_approved(
         """
         SELECT * FROM queued_posts
         WHERE account_id = ? AND state = ? AND slot_override IS NOT NULL
-          AND slot_override <= ?
+          AND slot_override <= ? AND trial = ?
         ORDER BY slot_override
         LIMIT 1
         """,
-        (account_id, QUEUE_APPROVED, moment),
+        (account_id, QUEUE_APPROVED, moment, int(trial)),
     )
     if pinned is not None:
         return pinned
@@ -1732,11 +1750,11 @@ async def next_approved(
         conn,
         """
         SELECT * FROM queued_posts
-        WHERE account_id = ? AND state = ? AND slot_override IS NULL
+        WHERE account_id = ? AND state = ? AND slot_override IS NULL AND trial = ?
         ORDER BY position, id
         LIMIT 1
         """,
-        (account_id, QUEUE_APPROVED),
+        (account_id, QUEUE_APPROVED, int(trial)),
     )
 
 
@@ -1965,14 +1983,15 @@ async def add_slot(
     jitter_minutes: int = 0,
     days: str = "",
     source: str = SLOT_SOURCE_UI,
+    trial: bool = False,
 ) -> int:
     async with conn.execute(
         """
         INSERT INTO schedule_slots
-            (account_id, hour, minute, tz, jitter_minutes, days, source, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (account_id, hour, minute, tz, jitter_minutes, days, source, created_at, trial)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (account_id, hour, minute, tz, jitter_minutes, days, source, iso(now())),
+        (account_id, hour, minute, tz, jitter_minutes, days, source, iso(now()), int(trial)),
     ) as cur:
         slot_id = int(cur.lastrowid or 0)
     await conn.commit()
@@ -2008,11 +2027,12 @@ async def sync_config_slots(
     def shape(row: Any) -> tuple:
         return (
             int(row["hour"]), int(row["minute"]), str(row["tz"]),
-            int(row["jitter_minutes"]), str(row["days"] or ""),
+            int(row["jitter_minutes"]), str(row["days"] or ""), bool(row["trial"]),
         )
 
     wanted = {
-        (s.hour, s.minute, s.tz, s.jitter_minutes, s.days): s for s in specs
+        (s.hour, s.minute, s.tz, s.jitter_minutes, s.days, bool(getattr(s, "trial", False))): s
+        for s in specs
     }
     keep = {shape(row) for row in existing} & set(wanted)
 
@@ -2033,6 +2053,7 @@ async def sync_config_slots(
             jitter_minutes=spec.jitter_minutes,
             days=spec.days,
             source=SLOT_SOURCE_CONFIG,
+            trial=bool(getattr(spec, "trial", False)),
         )
     await conn.commit()
     return len(specs), removed
@@ -2814,7 +2835,7 @@ async def published_media(
         f"""
         SELECT q.media_id, q.repo_full_name, q.video_name, q.cover_name,
                q.keyword, q.link, q.permalink, q.published_at, q.recipe,
-               q.hook, q.created_at, 'queue' AS source
+               q.hook, q.created_at, 'queue' AS source, q.trial
         FROM queued_posts q
         WHERE {' AND '.join(queue_where)} AND q.media_id IS NOT NULL
 
@@ -2823,7 +2844,7 @@ async def published_media(
         SELECT p.media_id, NULL, NULL, NULL,
                p.keyword, p.link, NULL,
                COALESCE(p.published_at, p.registered_at), '', '', NULL,
-               'direct' AS source
+               'direct' AS source, 0
         FROM posts p
         WHERE p.media_id NOT IN (
             SELECT media_id FROM queued_posts WHERE media_id IS NOT NULL

@@ -863,7 +863,7 @@ async def slot_rules(conn: Any, brand: Brand) -> list[dict[str, Any]]:
         platform = str(account["platform"] or db.PLATFORM_INSTAGRAM)
         for row in await db.all_slots(conn, str(account["account_id"])):
             key = (row["hour"], row["minute"], row["tz"], row["jitter_minutes"], row["days"] or "",
-                   row["source"])
+                   row["source"], bool(row["trial"]))
             rule = rules.setdefault(
                 key,
                 {"slot": schedule.Slot.from_row(row), "source": row["source"], "members": []},

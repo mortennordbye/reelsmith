@@ -2084,3 +2084,40 @@ async def test_a_token_the_gateway_will_refresh_is_not_a_problem(client):
         expires_at=db.now() + timedelta(days=9),
     )
     assert "Instagram token was not refreshed, 8 days left" in (await http.get("/admin/")).text
+
+
+# --- Trial reposts --------------------------------------------------------
+
+
+async def test_a_trial_is_queued_for_instagram(client):
+    http, app = client
+    queued = await queue(http, approved=True, trial=True)
+    row = await db.get_queued(app.state.db, queued["id"])
+    assert row["trial"] == 1
+
+
+async def test_a_trial_for_a_youtube_channel_is_refused(client):
+    """Trial Reels are an Instagram feature: refused at the door, not days later."""
+    http, app = client
+    await db.upsert_account(
+        app.state.db, account_id=CHANNEL, access_token="", username="@nightly",
+        platform=db.PLATFORM_YOUTUBE, brand="nightly",
+    )
+    video = await upload(http)
+    response = await http.post("/api/queue", headers=AUTH, json={
+        "account_id": CHANNEL, "video_name": video, "caption": "hello",
+        "keyword": "UV", "link": LINK, "approved": True, "trial": True,
+    })
+    assert response.status_code == 400
+    assert "Instagram" in response.text
+
+
+async def test_the_schedule_page_tags_a_trial_slot_and_a_trial_post(client):
+    http, app = client
+    await db.add_slot(
+        app.state.db, account_id=ACCOUNT, hour=16, minute=10, tz="Europe/Oslo", trial=True,
+    )
+    await queue(http, approved=True, trial=True)
+    text = (await http.get(SCHEDULE)).text
+    assert "trials only" in text
+    assert ">trial</span>" in text

@@ -259,3 +259,23 @@ timetable and the prompt changes underneath them.
   would have taken the breakout count, the column the page itself says to read
   before the median. They opt out and scroll instead, and the chart does the
   same, since 58 dots inside 120 pixels of height stop being separable.
+
+### Trial reposts have a lane of their own, since 2026-12-11
+
+A trial row (`queued_posts.trial`, schema v25) is a past Reel posted again as
+an Instagram Trial Reel: `create_container` adds
+`trial_params={"graduation_strategy": "SS_PERFORMANCE"}`, Meta shows it only to
+non-followers, and Instagram moves it to the profile by itself if it performs.
+The API has no call to graduate one later or to read whether a post is a
+trial, which is why the flag lives on the row.
+
+- **A trial slot takes only trial rows, and every other slot skips them.**
+  `GATEWAY_SLOTS` marks one with `kind=trial`. Without the split, a repost
+  could take tonight's render's turn, or a fresh render could go out as a
+  trial that no follower is ever shown. An empty trial slot waits, like any
+  empty slot.
+- **Instagram only.** `POST /api/queue` refuses a trial for any other
+  destination, and a `brand=` trial line gives a brand's other destinations
+  nothing, where the slot could only ever starve.
+- **`/api/results` carries `trial`.** A trial's numbers come from a different
+  audience, so the scriptwriter's joins leave them out.
