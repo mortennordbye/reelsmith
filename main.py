@@ -72,6 +72,7 @@ from pipeline import claude as claude_cli
 from pipeline import gateway, migrate, publisher, renderer, scraper, screenshot, tts
 from pipeline import results as results_mod
 from pipeline import spec as spec_mod
+from pipeline import trial as trial_mod
 from pipeline.models import (
     Caption,
     CueKind,
@@ -170,7 +171,11 @@ def run(
     ] = False,
     cohorts: Annotated[
         str | None,
-        typer.Option("--cohorts", help="Compare the published Reels by 'recipe' or 'slot'"),
+        typer.Option(
+            "--cohorts",
+            help="Compare the published Reels by 'recipe' or 'slot', "
+            "or 'trial' against each first post",
+        ),
     ] = None,
     show_results: Annotated[
         bool,
@@ -195,6 +200,17 @@ def run(
     recover: Annotated[
         bool,
         typer.Option("--recover", help="Finish and queue any run a killed batch left half-built"),
+    ] = False,
+    trial_repost: Annotated[
+        int | None,
+        typer.Option(
+            "--trial-repost",
+            help="Queue this many past winners again as Instagram Trial Reels",
+        ),
+    ] = None,
+    dry_trial: Annotated[
+        bool,
+        typer.Option("--dry", help="With --trial-repost: show the picks, queue nothing"),
     ] = False,
     posted: Annotated[
         str | None,
@@ -403,8 +419,16 @@ def run(
         _show_destinations(cfg)
         return
 
+    if cohorts == "trial":
+        _show_trial_cohort(cfg)
+        return
+
     if cohorts:
         _show_cohorts(cfg, cohorts)
+        return
+
+    if trial_repost is not None:
+        _trial_repost(cfg, trial_repost, dry=dry_trial)
         return
 
     if show_results:
@@ -1529,10 +1553,16 @@ def _show_history(cfg: Settings) -> None:
 
     # Last publish wins per repo. The cooldown stops two inside its window, but
     # `--unmark` and a re-post can put one either side of it.
+    # Trial reposts are shown beside the first post rather than replacing it:
+    # they went to non-followers only, so they are not "when it went out".
     posts: dict[str, dict] = {}
+    trials: dict[str, str] = {}
     for row in gateway.fetch_queue(cfg) or []:
         name, when = row.get("repo_full_name"), row.get("published_at")
         if not name or not when:
+            continue
+        if row.get("trial"):
+            trials[name] = max(trials.get(name, ""), when)
             continue
         if when > (posts.get(name, {}).get("published_at") or ""):
             posts[name] = row
@@ -1593,6 +1623,8 @@ def _show_history(cfg: Settings) -> None:
         # and is more than a column this wide can carry.
         recipe = str(post.get("recipe") or reading.get("recipe") or "").split(".")[0]
         skip, views = reading.get("skip_rate"), reading.get("views")
+        if name in trials:
+            published += f" [dim]+ trial {_day(trials[name])}[/]"
         table.add_row(
             name,
             _day(post.get("created_at") or rendered.get(name)),
@@ -1613,6 +1645,151 @@ def _show_history(cfg: Settings) -> None:
         f"Made is when the video reached the queue, Posted is when its slot fired, and "
         f"the gap between them is how deep the queue was. Two rows are only comparable "
         f"when their recipes match.[/]"
+    )
+
+
+def _trial_repost(cfg: Settings, count: int, *, dry: bool = False) -> None:
+    """Queue the account's best past Reels again, as Instagram Trial Reels.
+
+    A trial goes only to non-followers and Instagram graduates it to the profile
+    if it performs, so a proven video reaches people who never saw it without
+    showing followers a repeat. The gateway publishes trials on `kind=trial`
+    slots only (docs/gateway.md).
+
+    Picked by `pipeline/trial.py`: settled Instagram posts at least 30 days old,
+    ranked on average watch time and saves per thousand views, never tried
+    before. The video is uploaded again from its run folder, because the gateway
+    keeps its own copy for a week; no render folder, no trial.
+
+    **Not a commitment.** No cooldown starts and no `queued.json` is written:
+    the repo was committed when it first went out. `trial.json` in the run
+    folder is the receipt, and the gateway's queue is the other half of the
+    "tried before" check.
+    """
+    if not cfg.ig_user_id:
+        console.print(
+            "[bold red]No IG_USER_ID for this account.[/] [dim]Trials are Instagram only.[/]"
+        )
+        raise typer.Exit(1)
+    queue = gateway.fetch_queue(cfg)
+    if queue is None:
+        console.print(
+            "[yellow]Cannot read the gateway queue.[/] "
+            "[dim]Refusing rather than queueing a trial twice.[/]"
+        )
+        raise typer.Exit(1)
+    room = trial_mod.MAX_WAITING - trial_mod.waiting(queue)
+    if room <= 0 and not dry:
+        console.print(
+            f"[bold]Nothing to do.[/] {trial_mod.MAX_WAITING} trials already waiting."
+        )
+        return
+
+    results = gateway.fetch_results(cfg, include_trials=True)
+    runs = results_mod.run_dirs_by_repo(cfg.build_dir)
+    exclude = trial_mod.tried(results, queue)
+    exclude |= {repo for repo, run in runs.items() if (run / "trial.json").exists()}
+    # No render to upload means no trial: left out before ranking, so it does
+    # not take a place a video that can go would have had.
+    exclude |= {
+        repo for repo in (str(r.get("repo_full_name") or "") for r in results)
+        if repo not in runs or not (runs[repo] / "out.mp4").exists()
+    }
+    picks = trial_mod.pick(
+        results, now=datetime.now(UTC), exclude=exclude, count=count if dry else min(count, room)
+    )
+    if not picks:
+        console.print("[dim]No past post qualifies for a trial yet.[/]")
+        return
+
+    for row in picks:
+        repo = str(row["repo_full_name"])
+        run_dir = runs[repo]
+        watch = float(row.get("avg_watch_ms") or 0) / 1000
+        console.print(
+            f"[cyan]{repo}[/] {int(row.get('views') or 0):,} views, {watch:.1f}s watch, "
+            f"{trial_mod.saves_per_1k(row):.1f} saves/1k [dim]({run_dir.parent.name})[/]"
+        )
+        if dry:
+            continue
+        video_url = gateway.upload_media(run_dir / "out.mp4", run_dir.name, cfg)
+        if not video_url:
+            console.print("[bold red]Upload failed[/] [dim](is the gateway reachable?)[/]")
+            raise typer.Exit(1)
+        cover_path = run_dir / "cover.png"
+        cover_url = (
+            gateway.upload_media(cover_path, run_dir.name, cfg) if cover_path.exists() else None
+        )
+        caption_path = run_dir / "caption.txt"
+        result = gateway.enqueue(
+            video_url.rsplit("/", 1)[-1],
+            f"https://github.com/{repo}",
+            cfg,
+            caption=caption_path.read_text().strip() if caption_path.exists() else "",
+            cover_name=cover_url.rsplit("/", 1)[-1] if cover_url else None,
+            repo_full_name=repo,
+            approved=True,
+            recipe=str(row.get("recipe") or ""),
+            hook=str(row.get("hook") or ""),
+            trial=True,
+        )
+        if result is None:
+            console.print("[bold red]The gateway would not take it.[/] [dim]Nothing was queued.[/]")
+            raise typer.Exit(1)
+        (run_dir / "trial.json").write_text(
+            json.dumps(
+                {"id": result.get("id"), "queued_at": datetime.now(UTC).isoformat(),
+                 "first_media_id": row.get("media_id")},
+                indent=2,
+            )
+        )
+        console.print(f"  [green]queued as trial #{result.get('id')}[/]")
+
+
+def _show_trial_cohort(cfg: Settings) -> None:
+    """Each trial repost next to its own first post.
+
+    The question is whether a trial reaches people the first post did not, so
+    the comparison is per video rather than per group: same video, same
+    caption, one audience of followers and their reach, one of non-followers.
+    """
+    from rich.table import Table
+
+    rows = gateway.fetch_results(cfg, include_trials=True)
+    firsts: dict[str, dict] = {}
+    for r in rows:
+        repo = str(r.get("repo_full_name") or "")
+        newer = (r.get("published_at") or "") > (firsts.get(repo, {}).get("published_at") or "")
+        if repo and not r.get("trial") and newer:
+            firsts[repo] = r
+    trials = [r for r in rows if r.get("trial")]
+    if not trials:
+        console.print("[dim]No trial has a reading yet.[/]")
+        return
+    table = Table(title=f"Trials against their first post ({len(trials)})", header_style="bold")
+    for column in ("Repository", "Trial out", "Views", "First views", "Watch", "First watch",
+                   "Saves/1k", "First saves/1k"):
+        table.add_column(column, justify="left" if column == "Repository" else "right")
+    for t in sorted(trials, key=lambda r: r.get("published_at") or ""):
+        f = firsts.get(str(t.get("repo_full_name") or ""), {})
+
+        def views(r: dict) -> str:
+            return f"{int(r['views']):,}" if r.get("views") else ""
+
+        def watch(r: dict) -> str:
+            return f"{float(r['avg_watch_ms']) / 1000:.1f}s" if r.get("avg_watch_ms") else ""
+
+        def saves(r: dict) -> str:
+            return f"{trial_mod.saves_per_1k(r):.1f}" if r else ""
+
+        table.add_row(
+            str(t.get("repo_full_name") or ""), str(t.get("published_at") or "")[:10],
+            views(t), views(f), watch(t), watch(f), saves(t), saves(f),
+        )
+    console.print(table)
+    console.print(
+        "[dim]A trial is shown to non-followers only. Its readings settle like any post's, "
+        "in about three days.[/]"
     )
 
 
