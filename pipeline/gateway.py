@@ -493,8 +493,11 @@ def enqueue(
     title: str = "",
     recipe: str = "",
     hook: str = "",
+    trial: bool = False,
 ) -> dict | None:
     """Hand a rendered video to the gateway's schedule. None means it did not take.
+
+    `trial` queues it as an Instagram Trial Reel, for a `kind=trial` slot.
 
     `account` picks the destination and defaults to the Instagram one. A
     YouTube channel is another account row with its own queue and its own
@@ -542,6 +545,10 @@ def enqueue(
         "recipe": recipe,
         "hook": hook,
     }
+    if trial:
+        # Only when set, so a gateway older than trials still takes every
+        # ordinary post.
+        payload["trial"] = True
     try:
         with client or httpx.Client(timeout=_TIMEOUT) as http:
             response = http.post(url, headers=_headers(cfg), json=payload)
@@ -574,8 +581,15 @@ def fetch_queue(cfg: Settings, *, client: httpx.Client | None = None) -> list[di
         return None
 
 
-def fetch_results(cfg: Settings, *, client: httpx.Client | None = None) -> list[dict]:
+def fetch_results(
+    cfg: Settings, *, client: httpx.Client | None = None, include_trials: bool = False
+) -> list[dict]:
     """How the account's own published Reels did, newest first.
+
+    **Trial reposts are left out unless asked for.** A trial went only to
+    non-followers, so its numbers answer a different question, and every
+    caller here joins on the repo name: a trial would replace its own first
+    post's numbers in the join. `--cohorts trial` and `--trial-repost` ask.
 
     An empty list for every failure, and for "no gateway configured", because
     the caller is a prompt builder rather than a guard. Nothing here is worth
@@ -590,7 +604,8 @@ def fetch_results(cfg: Settings, *, client: httpx.Client | None = None) -> list[
         with client or httpx.Client(timeout=_TIMEOUT) as http:
             response = http.get(url, headers=_headers(cfg), params=_scope(cfg))
             response.raise_for_status()
-            return list(response.json().get("results") or [])
+            rows = list(response.json().get("results") or [])
+            return rows if include_trials else [r for r in rows if not r.get("trial")]
     except (httpx.HTTPError, ValueError) as exc:
         log.debug("Could not read the gateway results: %s", exc)
         return []
@@ -688,7 +703,11 @@ def fetch_pending_count(cfg: Settings, *, client: httpx.Client | None = None) ->
     except (httpx.HTTPError, ValueError) as exc:
         log.debug("Could not read the gateway queue: %s", exc)
         return None
-    return sum(1 for row in rows if row.get("state") in {"draft", "approved"})
+    # Trial reposts have their own slot and their own ceiling (`pipeline/trial.py`),
+    # so a waiting trial must not stop tonight's render.
+    return sum(
+        1 for row in rows if row.get("state") in {"draft", "approved"} and not row.get("trial")
+    )
 
 
 def fetch_accounts(cfg: Settings, *, client: httpx.Client | None = None) -> list[dict] | None:

@@ -539,6 +539,17 @@ update, majors too. The required checks are the gate.
   08:10 Europe/Oslo, which is the 06:00 UTC group above. So it is a finding
   already spent rather than an open one, and there is no evening slot left to
   compare anything against.
+- **`--trial-repost N` posts past winners again as Instagram Trial Reels**,
+  since 2026-12-11. A trial goes to non-followers only, on the gateway's
+  `kind=trial` slot, and Instagram graduates it if it performs
+  (docs/gateway.md). Picked by `pipeline/trial.py`: settled posts at least 30
+  days old, ranked on watch time and saves per 1k, never tried before; the
+  video is uploaded again from its run folder, so it runs where the renders
+  are. It starts no cooldown. **Trial readings are kept out of every results
+  join** (`fetch_results` drops them unless asked), because they come from a
+  different audience and the join is by repo, so a trial would replace its own
+  first post's numbers. `--cohorts trial` compares each trial with its first
+  post, `--dry` shows the picks without queueing.
 - **`scripts/pod-setup.sh --check` reporting DRIFT is not cosmetic.** It is a
   flag on that script rather than on `main.py`, unlike every other flag in this
   list. The venv it names is the one

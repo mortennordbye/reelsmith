@@ -228,7 +228,22 @@ def _runs_by_repo(build_dir: Path) -> dict[str, tuple[str, str]]:
       deleted.
     - **The later date**, for an honest re-render on a later day.
     """
-    found: dict[str, tuple[tuple[bool, bool, str], str, str]] = {}
+    ranked = _ranked_runs(build_dir)
+    return {repo: (hook, made_with) for repo, (hook, made_with, _) in ranked.items()}
+
+
+def run_dirs_by_repo(build_dir: Path) -> dict[str, Path]:
+    """The run folder that shipped, per repo, ranked as `_runs_by_repo` ranks.
+
+    What a trial repost uploads again: the gateway deletes its own copy of a
+    video a week after it publishes, and the render is still in this folder.
+    """
+    return {repo: path for repo, (_, _, path) in _ranked_runs(build_dir).items()}
+
+
+def _ranked_runs(build_dir: Path) -> dict[str, tuple[str, str, Path]]:
+    """Per repo, the best run folder's hook, recipe and path. See `_runs_by_repo`."""
+    found: dict[str, tuple[tuple[bool, bool, str], str, str, Path]] = {}
     if not build_dir.exists():
         return {}
 
@@ -259,9 +274,9 @@ def _runs_by_repo(build_dir: Path) -> dict[str, tuple[str, str]]:
                 day.name,
             )
             if full_name not in found or rank > found[full_name][0]:
-                found[full_name] = (rank, hook, made_with)
+                found[full_name] = (rank, hook, made_with, run)
 
-    return {repo: (hook, made_with) for repo, (_, hook, made_with) in found.items()}
+    return {repo: (hook, made_with, path) for repo, (_, hook, made_with, path) in found.items()}
 
 
 def past_posts(
