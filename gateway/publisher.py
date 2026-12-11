@@ -19,6 +19,7 @@ Meta transcodes.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass
 
@@ -70,13 +71,21 @@ async def create_container(
     video_url: str,
     caption: str,
     cover_url: str | None = None,
+    trial: bool = False,
 ) -> str:
-    """Ask Meta to fetch the video. Returns the container id."""
+    """Ask Meta to fetch the video. Returns the container id.
+
+    `trial` posts it as a Trial Reel: shown only to people who do not follow
+    the account, and graduated to the profile by Instagram if it performs
+    (`SS_PERFORMANCE`; the API has no way to graduate one later by hand).
+    """
     params: dict[str, str] = {
         "media_type": "REELS",
         "video_url": video_url,
         "caption": caption.strip(),
     }
+    if trial:
+        params["trial_params"] = json.dumps({"graduation_strategy": "SS_PERFORMANCE"})
     if cover_url:
         params["cover_url"] = cover_url
     else:

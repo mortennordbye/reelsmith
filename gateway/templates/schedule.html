@@ -52,6 +52,7 @@
                 {% else %}
                   <span class="tag">added here</span>
                 {% endif %}
+                {% if rule.slot.trial %}<span class="tag" title="Publishes only trial reposts: Instagram Trial Reels, shown to non-followers.">trials only</span>{% endif %}
               </td>
               <td>
                 <div class="chips">
@@ -163,6 +164,7 @@
           {% if plan.hook %}<p class="hook">{{ plan.hook }}</p>{% endif %}
           <span class="meta mono faint">
             {{ plan.subject }} ·
+            {% if plan.chips[0].row['trial'] %}<span class="tag" title="An Instagram Trial Reel: a past video posted again to non-followers only.">trial</span> ·{% endif %}
             {% if plan.made %}made {{ plan.made | fmt(plan.tz) }}{% else %}queued {{ (plan.chips[0].row['created_at'] or '')[:16] | replace('T', ' ') }}{% endif %}
           </span>
         </div>

@@ -430,6 +430,7 @@ async def publish_queued_instagram(
             video_url=video,
             caption=queued["caption"] or "",
             cover_url=media_url(cfg, queued["cover_name"]),
+            trial=bool(queued["trial"]),
         )
     except publisher.PublishError as exc:
         # Nothing was created, so this is the one failure worth retrying.
@@ -608,7 +609,7 @@ async def run_slot(
     if not await db.claim_slot_fire(conn, slot_id=slot.id, local_date=day_key):
         return False
 
-    queued = await db.next_approved(conn, account["account_id"])
+    queued = await db.next_approved(conn, account["account_id"], trial=slot.trial)
     if queued is None:
         # An empty queue is normal, not an error. The fire stays claimed so a
         # post approved later today waits for tomorrow's slot rather than going
@@ -695,12 +696,19 @@ async def upcoming(
     # Only armed posts consume a slot. A draft sitting at the head of the queue
     # is not what goes out on Thursday, and showing it that way would be a lie
     # the moment someone forgot to approve it.
-    armed = [r for r in rows if r["state"] == db.QUEUE_APPROVED and not r["slot_override"]]
-    times = schedule.projected_times(slots, moment, len(armed))
-
+    #
+    # Projected per lane: trial rows only ever take trial slots and the rest
+    # only the others (db v25), so one line of times across both would be wrong.
     projected: dict[int, datetime | None] = {}
-    for index, row in enumerate(armed):
-        projected[int(row["id"])] = times[index] if index < len(times) else None
+    for lane in (False, True):
+        armed = [
+            r for r in rows
+            if r["state"] == db.QUEUE_APPROVED and not r["slot_override"]
+            and bool(r["trial"]) == lane
+        ]
+        times = schedule.projected_times([s for s in slots if s.trial == lane], moment, len(armed))
+        for index, row in enumerate(armed):
+            projected[int(row["id"])] = times[index] if index < len(times) else None
 
     out: list[tuple[Any, datetime | None]] = []
     for row in rows:

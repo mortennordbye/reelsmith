@@ -144,6 +144,13 @@ async def _apply_config_slots(conn: aiosqlite.Connection, cfg: GatewaySettings) 
             by_account.setdefault(account, [])
 
     for account, group in by_account.items():
+        # Trial Reels are an Instagram feature. A trial line on a brand covers
+        # its other destinations too, where the slot could only ever starve, so
+        # those get the line's normal slots and not this one.
+        row = await db.get_account(conn, account)
+        platform = str(row["platform"] or db.PLATFORM_INSTAGRAM) if row is not None else ""
+        if platform and platform != db.PLATFORM_INSTAGRAM:
+            group = [s for s in group if not s.trial]
         applied, removed = await db.sync_config_slots(conn, account, group)
         # The deletion said "Applied 0 slot(s)" at INFO, next to a warning
         # describing a different symptom, which is how it went unnoticed. It
