@@ -17,6 +17,11 @@ from datetime import UTC, datetime, timedelta
 SETTLED_AFTER = 3
 # Its first run is over, and the 30 day cooldown has passed for its followers.
 MIN_AGE_DAYS = 30
+# A winner has reached people as well as held them. Below this, a handful of
+# saves on a post that never took off makes a high ratio out of noise: the
+# first dry run ranked a 172 view post second on 40 saves per 1k. 500 is the
+# account's own breakout line, the "Over 500" column of `--cohorts`.
+MIN_VIEWS = 500
 # How many trials may wait in the queue at once. One slot a day drains them,
 # so more than a few is a backlog that only ages.
 MAX_WAITING = 3
@@ -41,8 +46,9 @@ def pick(
 ) -> list[dict]:
     """The best `count` posts to try again, best first.
 
-    Ranked on average watch time and saves per thousand views together, as the
-    mean of the two ranks. Over 91 settled posts these two predict views best;
+    Only posts past the breakout line (`MIN_VIEWS`), then ranked on average
+    watch time and saves per thousand views together, as the mean of the two
+    ranks. Over 91 settled posts these two predict views best;
     skip rate is the weakest of the three (`pipeline/results.py`).
     """
     done = set(exclude)
@@ -58,6 +64,7 @@ def pick(
             or when is None
             or when > cutoff
             or int(row.get("readings") or 0) < SETTLED_AFTER
+            or int(row.get("views") or 0) < MIN_VIEWS
         ):
             continue
         # One per repo: the latest publish is the one the account stands behind.

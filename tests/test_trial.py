@@ -60,6 +60,7 @@ def test_young_unsettled_tried_and_trial_rows_are_never_picked():
         post("c/tried", watch=99_000),
         post("d/a-trial", watch=99_000, trial_=True),
         post("e/fine"),
+        post("f/never-took-off", views=172, saved=7, watch=99_000),
     ]
     picked = trial.pick(rows, now=NOW, exclude={"c/tried"}, count=5)
     assert [r["repo_full_name"] for r in picked] == ["e/fine"]
