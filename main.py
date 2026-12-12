@@ -2460,6 +2460,7 @@ def _enqueue_run(cfg: Settings, run_dir: Path, *, approved: bool) -> None:
             approved=approved,
             recipe=recipe,
             hook=hook,
+            trial=cfg.ig_trial,
         )
         if result is None:
             console.print(

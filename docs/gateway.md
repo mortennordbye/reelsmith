@@ -277,5 +277,9 @@ trial, which is why the flag lives on the row.
 - **Instagram only.** `POST /api/queue` refuses a trial for any other
   destination, and a `brand=` trial line gives a brand's other destinations
   nothing, where the slot could only ever starve.
+- **An account can post only trials.** `IG_TRIAL=true` in its `.env` makes
+  `--enqueue` send the Instagram row as a trial, and its slot line then needs
+  `kind=trial`, or nothing publishes it. dumbrenders works this way since
+  2026-12-12: few followers, so the non-follower audience is most of its reach.
 - **`/api/results` carries `trial`.** A trial's numbers come from a different
   audience, so the scriptwriter's joins leave them out.
