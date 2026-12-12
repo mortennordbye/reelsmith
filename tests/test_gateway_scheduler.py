@@ -366,7 +366,29 @@ async def test_an_empty_queue_is_counted_not_crashed(conn, cfg):
     metrics = Metrics()
 
     assert await scheduler.tick_once(conn, graph_for(meta, cfg), cfg, metrics) == 0
-    assert metrics.slots_starved._value.get() == 1
+    assert metrics.slots_starved.labels(
+        brand=ACCOUNT, platform="instagram", kind="post"
+    )._value.get() == 1
+
+
+async def test_an_empty_slot_is_counted_by_brand_and_kind(conn, cfg):
+    """The alert rule leaves some empty slots out on purpose, a hand fed brand
+    and the trial lane, and it can only do that if the counter says which."""
+    meta = PublishingMeta()
+    await db.upsert_account(conn, account_id=ACCOUNT, access_token="tok", brand="somebrand")
+    local = db.now()
+    for trial in (False, True):
+        await db.add_slot(
+            conn, account_id=ACCOUNT, hour=local.hour, minute=local.minute,
+            tz="UTC", trial=trial,
+        )
+    metrics = Metrics()
+
+    assert await scheduler.tick_once(conn, graph_for(meta, cfg), cfg, metrics) == 0
+    for kind in ("post", "trial"):
+        assert metrics.slots_starved.labels(
+            brand="somebrand", platform="instagram", kind=kind
+        )._value.get() == 1
 
 
 async def test_a_paused_account_publishes_nothing(conn, cfg):

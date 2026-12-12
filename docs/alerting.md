@@ -34,6 +34,13 @@ What this repo owes that arrangement is metrics that move:
   value is what the table says now; and the scheduler is off by default, which
   would have left the gauge empty on exactly the deployments where a stuck post
   goes unnoticed longest.
+- **An empty slot is counted by brand, platform and kind**, since 2026-12-12,
+  and the rule in homelab decides which ones alert. Two are empty on purpose:
+  dumbrenders, whose videos are made by hand and queued with `--adopt`, and
+  the `kind=trial` lane, which nothing fills daily yet. Unlabelled, the rule
+  could alert on every empty slot or none, and a warning that fires every
+  morning for a known reason trains everyone to ignore the one that matters.
+  When a daily trial job exists, take `kind!="trial"` out of the rule.
 - **Publish a series per state including the empty ones.** A gauge that only
   reports what exists leaves `failed` at its last non-zero value forever, and
   the alert that fired on it never resolves.
