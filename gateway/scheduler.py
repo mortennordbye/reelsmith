@@ -614,7 +614,11 @@ async def run_slot(
         # An empty queue is normal, not an error. The fire stays claimed so a
         # post approved later today waits for tomorrow's slot rather than going
         # out the moment it is armed, which would be a surprise.
-        metrics.slots_starved.inc()
+        metrics.slots_starved.labels(
+            brand=str(account["brand"] or account["username"] or account["account_id"]),
+            platform=str(account["platform"] or ""),
+            kind="trial" if slot.trial else "post",
+        ).inc()
         log.info("Slot %d was due and the queue is empty", slot.id)
         return False
 

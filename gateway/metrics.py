@@ -98,10 +98,17 @@ class Metrics:
         # The one to alert on. A slot firing into an empty queue is the shape of
         # "the account went quiet three days ago and nobody noticed", and it is
         # invisible from every other counter here.
+        #
+        # **Labelled so the alert rule can choose which empty slots matter.**
+        # Some are empty on purpose: a brand whose videos are made by hand, and
+        # the trial lane while nothing fills it daily. Unlabelled, the rule
+        # could only alert on all of them or none, and an alert that fires
+        # every day for a known reason is one nobody reads. `kind` is `post`
+        # or `trial`; `brand` falls back to the username, as the panel does.
         self.slots_starved = Counter(
             "reelsmith_slots_starved_total",
             "Slots that came due with nothing approved to publish",
-            registry=reg,
+            ["brand", "platform", "kind"], registry=reg,
         )
         self.scheduler_last_success = Gauge(
             "reelsmith_scheduler_last_success_timestamp",
