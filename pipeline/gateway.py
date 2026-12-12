@@ -494,10 +494,15 @@ def enqueue(
     recipe: str = "",
     hook: str = "",
     trial: bool = False,
+    slot_override: datetime | None = None,
 ) -> dict | None:
     """Hand a rendered video to the gateway's schedule. None means it did not take.
 
     `trial` queues it as an Instagram Trial Reel, for a `kind=trial` slot.
+
+    `slot_override` pins it: the first slot of its kind due at or after that
+    time takes it ahead of the line (`db.next_approved`). Without it, the post
+    waits its turn.
 
     `account` picks the destination and defaults to the Instagram one. A
     YouTube channel is another account row with its own queue and its own
@@ -549,6 +554,8 @@ def enqueue(
         # Only when set, so a gateway older than trials still takes every
         # ordinary post.
         payload["trial"] = True
+    if slot_override is not None:
+        payload["slot_override"] = slot_override.isoformat()
     try:
         with client or httpx.Client(timeout=_TIMEOUT) as http:
             response = http.post(url, headers=_headers(cfg), json=payload)
