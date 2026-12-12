@@ -186,3 +186,30 @@ def test_a_generated_episode_is_an_ordinary_run_folder(cfg, tmp_path, monkeypatc
     assert (run_dir / "spec.json").exists()
     written = VideoScript.model_validate_json((run_dir / "script.json").read_text())
     assert written.hook == script.hook
+
+
+def test_an_account_set_to_trial_queues_its_reel_as_a_trial(cfg, episode, monkeypatch):
+    """`IG_TRIAL=true` sends every Instagram row as a Trial Reel, which is the
+    only kind its `kind=trial` slot will publish."""
+    rows: list[dict] = []
+    monkeypatch.setattr(
+        main.gateway,
+        "enqueue",
+        lambda video_name, link, cfg, **kw: rows.append(kw)
+        or {"id": len(rows), "state": "approved", "detail": "queued"},
+    )
+    monkeypatch.setattr(
+        main.gateway, "upload_media", lambda path, name, cfg: f"https://g/media/{name}.mp4"
+    )
+    run = main._adopt_video(cfg, episode, hook=HOOK, slug="trial-run")
+    queued = cfg.model_copy(
+        update={
+            "gateway_url": "https://g",
+            "gateway_token": "t",
+            "ig_user_id": "17840000000000000",
+            "ig_trial": True,
+        }
+    )
+    main._enqueue_run(queued, run, approved=True)
+
+    assert [row["trial"] for row in rows] == [True]

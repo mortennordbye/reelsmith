@@ -116,6 +116,12 @@ class Settings(BaseSettings):
     # development mode with your own account added as a tester, which needs no
     # App Review.
     ig_user_id: str = ""
+    # Queue every Instagram row this account sends as a Trial Reel, for its
+    # `kind=trial` slot. A trial goes to non-followers first and Instagram
+    # shares it with followers too when it performs (`SS_PERFORMANCE`). For an
+    # account with few followers that is most of the reach there is. A trial
+    # row's numbers stay out of the results join, as `--trial-repost`'s do.
+    ig_trial: bool = False
     # The seed token only. The live one lives in data/ig_token.json, because a
     # refreshed token has to be written back somewhere and rewriting .env from
     # a cron job is a good way to lose the rest of the file.
