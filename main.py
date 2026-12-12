@@ -275,6 +275,13 @@ def run(
         str | None,
         typer.Option("--adopt", help="Take a hand rendered .mp4 into a run folder"),
     ] = None,
+    at: Annotated[
+        str | None,
+        typer.Option(
+            "--at",
+            help="With --enqueue, pin the Reel to a time, e.g. 2026-12-13T07:30 (local time)",
+        ),
+    ] = None,
     episode: Annotated[
         bool,
         typer.Option("--episode", help="Write tonight's episode for a niche that is not GitHub"),
@@ -500,8 +507,11 @@ def run(
         return
 
     if enqueue:
-        _enqueue_run(cfg, cfg.build_dir / enqueue, approved=approve)
+        _enqueue_run(cfg, cfg.build_dir / enqueue, approved=approve, pin=_parse_pin(at))
         return
+    if at:
+        console.print("[bold red]--at only works with --enqueue.[/]")
+        raise typer.Exit(1)
 
     if preview_voice:
         sample = (
@@ -2362,7 +2372,25 @@ def _adopt_video(cfg: Settings, video: Path, *, hook: str, slug: str | None) -> 
     return run_dir
 
 
-def _enqueue_run(cfg: Settings, run_dir: Path, *, approved: bool) -> None:
+def _parse_pin(at: str | None) -> datetime | None:
+    """`--at` as an aware time.
+
+    A bare time is this machine's local time, which is the clock the person
+    typing it reads; the gateway compares it with its own clock in UTC.
+    """
+    if not at:
+        return None
+    try:
+        when = datetime.fromisoformat(at)
+    except ValueError:
+        console.print(f"[bold red]--at is not a time:[/] {at} [dim](try 2026-12-13T07:30)[/]")
+        raise typer.Exit(1) from None
+    return when if when.tzinfo else when.astimezone()
+
+
+def _enqueue_run(
+    cfg: Settings, run_dir: Path, *, approved: bool, pin: datetime | None = None
+) -> None:
     """Hand a finished run to the gateway and start its cooldown.
 
     The unattended counterpart to `_publish_run`. The gateway publishes it on
@@ -2461,6 +2489,7 @@ def _enqueue_run(cfg: Settings, run_dir: Path, *, approved: bool) -> None:
             recipe=recipe,
             hook=hook,
             trial=cfg.ig_trial,
+            slot_override=pin,
         )
         if result is None:
             console.print(

@@ -110,6 +110,30 @@ def test_enqueue_sends_trial_only_when_set(cfg):
     assert sent[1]["trial"] is True
 
 
+def test_enqueue_sends_a_pin_only_when_set(cfg):
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": 1, "state": "approved"})
+
+    when = datetime(2026, 12, 13, 6, 30, tzinfo=UTC)
+    gateway.enqueue("a.mp4", "", cfg, client=_client(handler))
+    gateway.enqueue("a.mp4", "", cfg, client=_client(handler), slot_override=when)
+    assert "slot_override" not in sent[0]
+    assert datetime.fromisoformat(sent[1]["slot_override"]) == when
+
+
+def test_a_bare_pin_is_local_time():
+    import main
+
+    pin = main._parse_pin("2026-12-13T07:30")
+    assert pin.tzinfo is not None
+    assert pin.replace(tzinfo=None) == datetime(2026, 12, 13, 7, 30)
+    assert main._parse_pin("2026-12-13T07:30+01:00").utcoffset() == timedelta(hours=1)
+    assert main._parse_pin(None) is None
+
+
 def test_the_run_folder_that_shipped_is_found_per_repo(tmp_path):
     for day, name in (("2026-10-01", "a-b.v1"), ("2026-10-02", "a-b")):
         run = tmp_path / day / name
