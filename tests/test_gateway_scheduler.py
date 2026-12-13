@@ -7,7 +7,7 @@ second.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 import httpx
 import pytest
@@ -428,6 +428,34 @@ async def test_a_pinned_post_jumps_the_line_once_its_time_has_come(conn, cfg):
 
     await scheduler.tick_once(conn, graph_for(meta, cfg), cfg, Metrics())
     assert (await db.get_queued(conn, pinned))["state"] == db.QUEUE_PUBLISHED
+
+
+async def test_a_pin_with_a_local_offset_is_due_on_the_utc_clock(conn, cfg):
+    """dumbrenders #1238, 2026-12-13: a pin sent as 07:30+01:00 was 06:30 UTC,
+    but as text it sorted after the 07:14+00:00 the slot fired at, so the slot
+    found nothing due and posted nothing."""
+    meta = PublishingMeta()
+    oslo = timezone(timedelta(hours=1))
+    pinned = await db.enqueue_post(
+        conn, account_id=ACCOUNT, video_name="pinned.mp4", cover_name=None,
+        caption="", keyword="X", link="https://example.com/x",
+        approved=True, slot_override=(db.now() - timedelta(minutes=5)).astimezone(oslo),
+    )
+    assert (await db.get_queued(conn, pinned))["slot_override"].endswith("+00:00")
+    await due_slot(conn)
+
+    await scheduler.tick_once(conn, graph_for(meta, cfg), cfg, Metrics())
+    assert (await db.get_queued(conn, pinned))["state"] == db.QUEUE_PUBLISHED
+
+
+async def test_the_migration_moves_stored_pins_to_utc(conn):
+    queued_id = await queue_one(conn, name="old.mp4")
+    await conn.execute(
+        "UPDATE queued_posts SET slot_override = ? WHERE id = ?",
+        ("2026-12-13T07:30:00+01:00", queued_id),
+    )
+    await conn.executescript(db._MIGRATIONS[25])
+    assert (await db.get_queued(conn, queued_id))["slot_override"] == "2026-12-13T06:30:00+00:00"
 
 
 async def test_a_pin_in_the_future_does_not_jump(conn, cfg):
