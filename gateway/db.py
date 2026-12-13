@@ -29,7 +29,7 @@ import aiosqlite
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 # One statement block per version. To change the schema, append a new entry and
 # bump SCHEMA_VERSION; never edit an entry that has shipped.
@@ -658,6 +658,18 @@ _MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE queued_posts ADD COLUMN trial INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE schedule_slots ADD COLUMN trial INTEGER NOT NULL DEFAULT 0;
     """,
+    # 26. Pins in UTC. `next_approved` compares slot_override with the clock as
+    # text, which is right only when both are UTC. A pin sent as
+    # 07:30+01:00 sorted after 07:14+00:00, so the 08:10 Oslo slot found it not
+    # yet due and skipped it (dumbrenders #1238, 2026-12-13). `iso` now writes
+    # UTC; this rewrites the pins already stored with another offset.
+    """
+    UPDATE queued_posts
+       SET slot_override = strftime('%Y-%m-%dT%H:%M:%S', slot_override) || '+00:00'
+     WHERE slot_override IS NOT NULL
+       AND slot_override NOT LIKE '%+00:00'
+       AND strftime('%Y-%m-%dT%H:%M:%S', slot_override) IS NOT NULL;
+    """,
 )
 
 # Which service an account row publishes to. `account_id` holds a Meta user id
@@ -755,7 +767,11 @@ def now() -> datetime:
 
 
 def iso(when: datetime | None) -> str | None:
-    return when.isoformat() if when else None
+    """A stored timestamp. Aware times are written in UTC, because the queries
+    compare these strings as text and that is only correct with one offset."""
+    if when is None:
+        return None
+    return (when.astimezone(UTC) if when.tzinfo else when).isoformat()
 
 
 def parse_iso(raw: str | None) -> datetime | None:
