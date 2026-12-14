@@ -17,7 +17,7 @@ certifi==2026.11.20
     #   httpx
 click==8.5.1
     # via uvicorn
-fastapi==0.165.2
+fastapi==0.168.1
     # via -r gateway/requirements.in
 h11==0.16.0
     # via
@@ -29,7 +29,7 @@ httptools==0.9.0
     # via -r gateway/requirements.in
 httpx==0.29.0
     # via -r gateway/requirements.in
-idna==3.21
+idna==3.22
     # via
     #   anyio
     #   httpx
@@ -72,7 +72,7 @@ typing-inspection==0.4.5
     #   pydantic-settings
 tzdata==2026.6
     # via -r gateway/requirements.in
-uvicorn==0.56.0
+uvicorn==0.57.0
     # via -r gateway/requirements.in
-uvloop==0.23.0
+uvloop==0.24.0
     # via -r gateway/requirements.in
