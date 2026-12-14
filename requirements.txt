@@ -18,7 +18,7 @@ attrs==26.1.0
     # via
     #   aiohttp
     #   phonemizer
-av==19.0.2
+av==19.1.0
     # via faster-whisper
 certifi==2026.11.20
     # via
@@ -31,7 +31,7 @@ click==8.5.1
     # via huggingface-hub
 cloudpickle==3.1.3
     # via joblib
-ctranslate2==4.9.2
+ctranslate2==4.9.3
     # via faster-whisper
 dlinfo==2.0.0
     # via phonemizer
@@ -41,9 +41,9 @@ espeakng-loader==0.2.4
     # via kokoro-onnx
 faster-whisper==1.2.1
     # via reelsmith (pyproject.toml)
-filelock==4.3.3
+filelock==4.6.0
     # via huggingface-hub
-flatbuffers==25.12.19
+flatbuffers==26.12.11
     # via onnxruntime
 frozenlist==1.8.0
     # via
@@ -57,7 +57,7 @@ h11==0.16.0
     # via
     #   httpcore
     #   httpcore2
-hf-xet==1.8.0
+hf-xet==1.8.2
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
@@ -67,11 +67,11 @@ httpx==0.29.0
     # via reelsmith (pyproject.toml)
 httpx2==2.18.1
     # via huggingface-hub
-huggingface-hub==2.6.0
+huggingface-hub==2.7.0
     # via
     #   faster-whisper
     #   tokenizers
-idna==3.21
+idna==3.22
     # via
     #   anyio
     #   httpx
@@ -105,13 +105,13 @@ packaging==26.4
     #   onnxruntime
 phonemizer==3.6.0
     # via kokoro-onnx
-playwright==1.65.3
+playwright==1.66.0
     # via reelsmith (pyproject.toml)
 propcache==0.5.4
     # via
     #   aiohttp
     #   yarl
-protobuf==7.36.2
+protobuf==7.37.0
     # via onnxruntime
 pycparser==3.12
     # via cffi
