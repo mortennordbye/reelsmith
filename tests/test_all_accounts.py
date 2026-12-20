@@ -152,3 +152,18 @@ def test_an_account_with_no_brand_is_skipped_not_failed(world, monkeypatch):
     main._all_accounts(plan=False)
 
     assert calls == []
+
+
+def test_a_manual_brand_is_skipped_by_name_and_spends_nothing(world):
+    """A brand whose videos are made elsewhere sits in the checkout so it can
+    queue, and the nightly must neither render for it nor call that a failure."""
+    rows, calls, reports = world
+    rows["reelbrand"]["settings"] = {"pipeline": "manual"}
+
+    main._all_accounts(plan=False)
+
+    assert main._night_for("reels", plan=False) == (
+        "skipped: reelbrand is made outside the nightly (pipeline manual)"
+    )
+    assert not any(call[1] == "reelbrand" for call in calls)
+    assert not any(report[0] == "reelbrand" for report in reports)
