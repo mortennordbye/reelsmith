@@ -374,8 +374,9 @@ class BrandSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # Which generator a night runs for this identity.
-    pipeline: Literal["reel", "episode"] | None = None
+    # Which generator a night runs for this identity. "manual" means none: its
+    # videos are made outside the nightly, and the nightly skips it by name.
+    pipeline: Literal["reel", "episode", "manual"] | None = None
     # How many videos a night may render, and how deep the queue may be before
     # it renders none. Bounded well past any sane cadence, so a typo of an extra
     # zero is refused rather than queued.

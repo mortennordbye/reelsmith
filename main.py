@@ -238,7 +238,7 @@ def run(
         str | None,
         typer.Option(
             "--pipeline",
-            help="With --brand-settings push, what a night renders: 'reel' or 'episode'",
+            help="With --brand-settings push, what a night renders: 'reel', 'episode' or 'manual'",
         ),
     ] = None,
     repo_full_name: Annotated[
@@ -1266,6 +1266,8 @@ def _night_for(name: str, *, plan: bool) -> str:
         return f"failed: no settings for {cfg.brand} could be read from the gateway"
     settings = row["settings"]
     kind = settings.get("pipeline")
+    if kind == "manual":
+        return f"skipped: {cfg.brand} is made outside the nightly (pipeline manual)"
     if kind not in ("reel", "episode"):
         return f"failed: {cfg.brand} has pipeline {kind!r}, which is neither reel nor episode"
     apply_brand_settings(cfg, settings)

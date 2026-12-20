@@ -48,6 +48,10 @@ merged 2026-09-13.
   writes every brand, so any other key is a 422, and a write needs the version
   it read (409 otherwise). An unseeded brand is a 404, never an empty row,
   because the render host is meant to refuse a run it cannot read settings for.
+  `pipeline` is `reel`, `episode` or `manual`. A `manual` brand (dumbrenders,
+  since 2026-12-20) is in the render host's checkout only so it can queue the
+  videos it makes elsewhere; `--all-accounts` skips it by name rather than
+  reporting a failure every night.
   Seeded on 2026-09-12: thenightlybuild reel, batch 3, queue 6; thewholequote
   episode, batch 1, queue 3.
 - **`covered_subjects` is the cooldown per brand, keyed on a subject**:
