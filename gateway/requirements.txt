@@ -17,7 +17,7 @@ certifi==2026.11.20
     #   httpx
 click==8.5.1
     # via uvicorn
-fastapi==0.168.1
+fastapi==0.168.3
     # via -r gateway/requirements.in
 h11==0.16.0
     # via
@@ -37,9 +37,9 @@ jinja2==3.1.6
     # via -r gateway/requirements.in
 markupsafe==3.0.4
     # via jinja2
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via fastapi
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via -r gateway/requirements.in
 pydantic==2.14.4
     # via
@@ -52,9 +52,9 @@ pydantic-settings==2.16.4
     # via -r gateway/requirements.in
 python-dotenv==1.2.4
     # via pydantic-settings
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via -r gateway/requirements.in
-starlette==1.10.0
+starlette==1.11.2
     # via fastapi
 typing-extensions==4.16.0
     # via
@@ -72,7 +72,7 @@ typing-inspection==0.4.5
     #   pydantic-settings
 tzdata==2026.6
     # via -r gateway/requirements.in
-uvicorn==0.57.0
+uvicorn==0.58.0
     # via -r gateway/requirements.in
 uvloop==0.24.0
     # via -r gateway/requirements.in
