@@ -37,7 +37,7 @@ updates:
       prefix: "deps(pipeline)"
     open-pull-requests-limit: 0
     groups:
-      pipeline-security:
+      security:
         applies-to: security-updates
         patterns: ["*"]
 
@@ -58,7 +58,7 @@ updates:
       prefix: "deps(gateway)"
     open-pull-requests-limit: 0
     groups:
-      gateway-security:
+      security:
         applies-to: security-updates
         patterns: ["*"]
 
@@ -87,7 +87,7 @@ updates:
         patterns: ["*"]
         exclude-patterns: ["remotion", "@remotion/*"]
         update-types: ["minor", "patch"]
-      video-security:
+      security:
         applies-to: security-updates
         patterns: ["*"]
     ignore:
@@ -118,7 +118,7 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: ["minor", "patch"]
-      actions-security:
+      security:
         applies-to: security-updates
         patterns: ["*"]
 
@@ -135,6 +135,9 @@ updates:
       timezone: Europe/Oslo
     cooldown:
       default-days: 7
+      # The base tag is rebuilt more often than once a week, so a cooldown would hold back its
+      # digest updates, and the security fixes in them, for good.
+      exclude: ["python"]
     commit-message:
       prefix: "deps(image)"
     groups:
@@ -142,6 +145,6 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: ["minor", "patch"]
-      image-security:
+      security:
         applies-to: security-updates
         patterns: ["*"]
