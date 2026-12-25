@@ -85,7 +85,9 @@ def demo_url(readme: str, full_name: str) -> str | None:
         if url.startswith("//"):
             url = "https:" + url
         elif not url.startswith("http"):
-            url = f"https://raw.githubusercontent.com/{full_name}/HEAD/{url.lstrip('./')}"
+            # Whole "./", "../" and "/" steps only: the dot of ".github/" is part of the name.
+            path = re.sub(r"^(?:\.{0,2}/)+", "", url)
+            url = f"https://raw.githubusercontent.com/{full_name}/HEAD/{path}"
         # A blob link is the HTML page about the file; raw is the file.
         url = re.sub(r"https://github\.com/([^/]+/[^/]+)/blob/", r"https://github.com/\1/raw/", url)
         return url

@@ -335,6 +335,10 @@ def test_the_classic_fallback_maps_the_new_devices_too():
     ("readme", "want"),
     [
         ("![demo](docs/demo.gif)", "https://raw.githubusercontent.com/o/r/HEAD/docs/demo.gif"),
+        ("![d](.github/x.gif)", "https://raw.githubusercontent.com/o/r/HEAD/.github/x.gif"),
+        ("![d](./.github/x.gif)", "https://raw.githubusercontent.com/o/r/HEAD/.github/x.gif"),
+        ("![d](../docs/x.gif)", "https://raw.githubusercontent.com/o/r/HEAD/docs/x.gif"),
+        ("![d](/docs/x.gif)", "https://raw.githubusercontent.com/o/r/HEAD/docs/x.gif"),
         ('<img src="https://x.io/a.png"> <video src="https://x.io/b.mp4">', "https://x.io/b.mp4"),
         ("text\nhttps://github.com/user-attachments/assets/0f4c2a9e-1111-2222-3333-444455556666\n",
          "https://github.com/user-attachments/assets/0f4c2a9e-1111-2222-3333-444455556666"),
