@@ -275,6 +275,14 @@ characters -- this is validated, and a longer hook fails the run. It must make
     lost 80 percent of them, because nothing in it was about what the viewer
     would get.
 
+    **When the project replaces or changes something on the viewer's own
+    computer or phone, name that thing and give the one real figure that shows
+    the difference**, such as its size, its memory, its speed or its price
+    before and after. This is the shape of the most watched post here. Only a
+    figure the project or your research states, never one you worked out or
+    guessed, and when it is the project's own benchmark the voiceover says so.
+    With no such figure, name the thing and what the viewer can now do with it.
+
     Also return `hook_emphasis`: one to three words of the hook, the ones that
     carry the payoff, which are set in the accent colour.
 
