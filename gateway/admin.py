@@ -412,7 +412,11 @@ async def dashboard_page(request: Request) -> Any:
         shell,
         states=states,
         issues=panel.group_across_brands(
-            panel.merge_issues([issue for state in states for issue in state.issues])
+            # A paused destination is a decision somebody already made. The brand
+            # and Setup pages still say it.
+            panel.merge_issues([
+                issue for state in states for issue in state.issues if issue.tag != "Paused"
+            ])
         ),
         next_outs={
             state.brand.name: await panel.next_out(conn, cfg, state, moment=moment)

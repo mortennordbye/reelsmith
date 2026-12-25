@@ -9,6 +9,7 @@ be publicly reachable for Meta to fetch media from it.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -1509,6 +1510,60 @@ async def test_an_empty_queue_with_a_slot_is_a_decision_on_today(client):
     body = (await http.get("/admin/")).text
 
     assert "Nothing armed on Instagram" in body
+
+
+async def _fed(app, *, hours_ago: float, outcome: str = "queued") -> None:
+    ended = (db.now() - timedelta(hours=hours_ago)).isoformat()
+    await db.record_run(
+        app.state.db, brand="nightly", kind="episode", host="h", started_at=ended,
+        finished_at=ended, outcome="ok",
+        results=json.dumps([{"subject": "x", "outcome": outcome}]),
+    )
+
+
+@pytest.mark.parametrize(
+    ("slot_in", "fed_ago", "outcome", "alarm"),
+    [
+        (14, 14, "queued", False),  # made tonight, before the slot
+        (1, 23, "queued", True),  # the slot is here and the night made nothing
+        (14, 40, "queued", True),  # the last night that made one is too long ago
+        (14, 14, "skipped", True),  # it ran and queued nothing
+    ],
+)
+async def test_a_brand_fed_every_night_is_not_empty_by_day(
+    client, slot_in, fed_ago, outcome, alarm
+):
+    """The Whole Quote is made at 02:00 and posted at 08:10, so Today called it
+    empty every single afternoon."""
+    http, app = client
+    at = db.now() + timedelta(hours=slot_in)
+    await db.add_slot(
+        app.state.db, account_id=ACCOUNT, hour=at.hour, minute=at.minute, tz="UTC",
+        jitter_minutes=0,
+    )
+    await _fed(app, hours_ago=fed_ago, outcome=outcome)
+
+    assert ("Nothing armed on Instagram" in (await http.get("/admin/")).text) is alarm
+
+
+async def test_a_draft_in_an_unarmed_queue_asks_for_a_yes(client):
+    http, app = client
+    await db.add_slot(app.state.db, account_id=ACCOUNT, hour=8, minute=10, tz="UTC")
+    await queue(http)
+
+    body = (await http.get("/admin/")).text
+
+    assert "1 draft waits for your yes on Instagram" in body
+    assert "Nothing armed on Instagram" not in body
+
+
+async def test_a_paused_destination_is_not_a_decision_on_today(client):
+    http, app = client
+    await app.state.db.execute("UPDATE accounts SET active = 0")
+    await app.state.db.commit()
+
+    assert "is paused" not in (await http.get("/admin/")).text
+    assert "is paused" in (await http.get("/admin/b/nightly/")).text
 
 
 async def test_performance_scores_openings_on_instagram_only(client):
