@@ -129,3 +129,25 @@ async def test_results_say_which_posts_were_trials(conn):
     await db.mark_queue_published(conn, repost, media_id="m-trial", permalink=None)
     rows = await db.published_media(conn, ACCOUNT)
     assert [bool(r["trial"]) for r in rows if r["media_id"] == "m-trial"] == [True]
+
+
+async def test_a_trial_does_not_restart_the_cooldown(conn):
+    """The newest commitment wins, so a trial's row or its published post would
+    otherwise put a repo from months ago back on cooldown."""
+    first = await queue(conn, "first.mp4", trial=False)
+    trial = await queue(conn, "trial.mp4", trial=True)
+    await conn.execute(
+        "UPDATE queued_posts SET created_at = '2026-08-01T00:00:00+00:00', media_id = 'm1' "
+        "WHERE id = ?", (first,),
+    )
+    await conn.execute("UPDATE queued_posts SET media_id = 'm2' WHERE id = ?", (trial,))
+    await conn.commit()
+    for media_id in ("m1", "m2"):
+        await db.register_post(
+            conn, media_id=media_id, account_id=ACCOUNT, keyword="UV",
+            link="https://github.com/astral-sh/uv",
+        )
+
+    [row] = await db.covered_repos(conn, ACCOUNT)
+
+    assert row["covered_at"].startswith("2026-08-01")

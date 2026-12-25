@@ -195,14 +195,15 @@ def test_an_episode_skips_people_inside_the_cooldown_only(cfg, monkeypatch):
         "fetch_covered_subjects",
         lambda cfg: {
             "person:Q9235": "2026-09-12",
-            "person:Q7324": "2026-07-01",
+            "person:Q7324": "2025-07-01",
+            "person:Q5686": "2026-01-15",
             "repo:a/b": "2026-09-12",
         },
     )
 
     covered = subjects.covered_keys(cfg, on=date(2026, 9, 13))
 
-    assert covered == {"person:Q9235"}
+    assert covered == {"person:Q9235", "person:Q5686"}
     assert SubjectCandidate(qid="Q9235", name="Hegel", article="H").key in covered
 
 

@@ -234,6 +234,10 @@ class Settings(BaseSettings):
     # repo needs a real velocity spike, not just an expired cooldown, to
     # outrank content that has never run before.
     repo_cooldown_recovery_days: int = 30
+    # People, not repos. A repo changes in a month and a dead person does not,
+    # so the same person inside a year is the same story told again. At 30 days
+    # The Whole Quote covered Dickens's insomnia eleven times in 93 posts.
+    subject_cooldown_days: int = 365
     # How many *usable* candidates a query has to yield, and how deep it may
     # page to find them. Two numbers rather than one because the cooldown list
     # eats a stars-sorted result set from the top: the repos we featured last

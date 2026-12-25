@@ -268,22 +268,22 @@ def test_merge_never_drops_a_local_only_repo(tmp_path):
     assert store.used_on("hand/posted") == TODAY.isoformat()
 
 
-def test_the_earlier_date_wins_so_a_cooldown_is_never_extended(tmp_path):
+def test_an_old_remote_date_does_not_undo_a_second_cooldown(tmp_path):
+    """Covered in August and again today: the sync used to hand August back,
+    so the repo was free again the same night."""
     store = UsedRepos(tmp_path / "used.json", cooldown_days=30)
-    earlier = (TODAY - timedelta(days=10)).isoformat()
     store.mark_used("a/b", TODAY)
 
-    assert store.merge({"a/b": earlier}) == ["a/b"]
-    assert store.used_on("a/b") == earlier
+    assert store.merge({"a/b": (TODAY - timedelta(days=100)).isoformat()}) == []
+    assert store.is_covered("a/b", TODAY)
 
 
-def test_a_later_remote_date_is_ignored(tmp_path):
+def test_a_newer_remote_date_restarts_the_cooldown(tmp_path):
     store = UsedRepos(tmp_path / "used.json", cooldown_days=30)
-    earlier = TODAY - timedelta(days=10)
-    store.mark_used("a/b", earlier)
+    store.mark_used("a/b", TODAY - timedelta(days=100))
 
-    assert store.merge({"a/b": TODAY.isoformat()}) == []
-    assert store.used_on("a/b") == earlier.isoformat()
+    assert store.merge({"a/b": TODAY.isoformat()}) == ["a/b"]
+    assert store.is_covered("a/b", TODAY)
 
 
 def test_merging_nothing_does_not_rewrite_the_file(tmp_path):

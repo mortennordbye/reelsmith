@@ -444,12 +444,11 @@ def repo_history(
 
     for row in covered:
         if name := row["repo_full_name"]:
-            # Earliest wins, matching the Mac's own merge. Taking the later one
-            # would extend the cooldown by however long the two records
-            # disagree, which is the wrong direction to be wrong in.
+            # Newest wins, matching `UsedRepos.merge`: the cooldown counts from
+            # the last time the repo was covered.
             entry = slot(name)
             when = (row["covered_at"] or "")[:10]
-            if when and (not entry["covered_at"] or when < entry["covered_at"]):
+            if when and (not entry["covered_at"] or when > entry["covered_at"]):
                 entry["covered_at"] = when
     for row in rendered:
         if name := row["repo_full_name"]:

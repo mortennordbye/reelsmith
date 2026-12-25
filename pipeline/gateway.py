@@ -884,8 +884,8 @@ def record_covered(
     """Put one commitment on the gateway's cooldown table. True if it took.
 
     `subject_key` is `repo:<owner>/<name>` or `person:<wikidata id>`. The
-    gateway keeps the earlier date when the subject is already covered, so
-    sending an old date is safe and sending a new one never extends a
+    gateway keeps the newest date when the subject is already covered, so
+    sending an old date is safe and covering a subject again restarts its
     cooldown. Needs `BRAND`, because the table is per identity.
 
     Best effort: the local store still has it, and a gateway that predates the

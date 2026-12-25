@@ -255,7 +255,10 @@ def rank(
 
     covered = covered or set()
     ranked: list[SubjectCandidate] = []
-    for row in pool[:depth]:
+    # Covered people leave before the slice, not inside it. A year of them would
+    # otherwise fill the window and leave nobody to rank.
+    fresh = [row for row in pool if f"person:{row['qid']}" not in covered]
+    for row in fresh[:depth]:
         candidate = SubjectCandidate(
             qid=row["qid"],
             name=row["name"],
@@ -333,7 +336,7 @@ def covered_keys(cfg: Settings, on: date | None = None) -> set[str]:
         key
         for key, day in gateway.fetch_covered_subjects(cfg).items()
         if key.startswith("person:")
-        and (today - date.fromisoformat(day)).days < cfg.repo_cooldown_days
+        and (today - date.fromisoformat(day)).days < cfg.subject_cooldown_days
     }
 
 
@@ -565,7 +568,10 @@ def discover(
         return ranked
 
     seen = {c.key for c in ranked} | covered
-    proposals = propose(cfg, avoid=covered | {c.name for c in ranked[:20]}, client=client)
+    # Names, because the model cannot tell that `person:Q5686` is Dickens.
+    done = {row["name"] for row in fetch_pool(cfg, client=client)
+            if f"person:{row['qid']}" in covered}
+    proposals = propose(cfg, avoid=done | {c.name for c in ranked[:20]}, client=client)
     merged = ranked + [p for p in proposals if p.key not in seen]
     merged.sort(key=lambda c: c.score, reverse=True)
     return merged

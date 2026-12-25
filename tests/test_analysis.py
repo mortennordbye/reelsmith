@@ -283,14 +283,13 @@ def test_the_cooldown_counts_down_and_then_frees_the_repo():
     assert rows["a/old"]["days_left"] < 0, "past the window, so free again"
 
 
-def test_the_earlier_commitment_wins_on_a_conflict():
-    """Matching the Mac's own merge. Taking the later date would extend the
-    cooldown by however long the two records disagree."""
+def test_the_newest_commitment_wins_on_a_conflict():
+    """Matching `UsedRepos.merge`: the cooldown counts from the last time."""
     (row,) = history(
         covered=[covered_row("a/b", "2026-08-14"), covered_row("a/b", "2026-08-10")]
     )
 
-    assert row["covered_at"] == "2026-08-10"
+    assert row["covered_at"] == "2026-08-14"
 
 
 def test_the_last_publish_wins_when_a_repo_has_two():

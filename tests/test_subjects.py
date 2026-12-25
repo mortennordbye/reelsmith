@@ -212,6 +212,35 @@ def test_covered_subjects_cost_no_request(cfg, monkeypatch):
     assert [c.name for c in ranked] == ["Two"]
 
 
+def test_covered_people_do_not_use_up_the_ranking_window(cfg, monkeypatch):
+    """A year of covered names would otherwise fill `depth` and rank nobody."""
+    monkeypatch.setattr(
+        subjects, "fetch_pool",
+        lambda cfg, **kw: [
+            {"qid": f"Q{i}", "name": f"N{i}", "article": f"N{i}", "links": 90} for i in range(4)
+        ],
+    )
+    monkeypatch.setattr(subjects.sep, "fetch", lambda client=None: [])
+    monkeypatch.setattr(subjects.wm, "pageviews", lambda a, client=None, days=60: [100] * 60)
+
+    ranked = subjects.rank(cfg, depth=2, enrich_top=0, covered={"person:Q0", "person:Q1"})
+
+    assert {c.name for c in ranked} == {"N2", "N3"}
+
+
+def test_the_proposer_is_told_names_rather_than_ids(cfg, monkeypatch):
+    monkeypatch.setattr(
+        subjects, "fetch_pool", lambda cfg, **kw: [{"qid": "Q5686", "name": "Charles Dickens"}]
+    )
+    monkeypatch.setattr(subjects, "rank", lambda *a, **kw: [])
+    told: list[set[str]] = []
+    monkeypatch.setattr(subjects, "propose", lambda cfg, avoid, client: told.append(avoid) or [])
+
+    subjects.discover(cfg, covered={"person:Q5686"})
+
+    assert told == [{"Charles Dickens"}]
+
+
 def test_velocity_on_a_tiny_base_is_not_believed():
     """The first live proposal run put a printer with 64 views in a week at the
     top on a velocity of 2.04, which is nine extra readers. A ratio computed on
