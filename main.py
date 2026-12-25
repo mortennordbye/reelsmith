@@ -22,6 +22,7 @@
                                         (--snapshot already does it when due)
     python main.py --posted astral-sh/uv    start the 30-day cooldown
     python main.py --unmark astral-sh/uv    undo that
+    python main.py --cancel astral-sh/uv    take its waiting posts out of the line
 
     python main.py --new-account <name>     make an empty accounts/<name>/ profile
 
@@ -216,6 +217,10 @@ def run(
         str | None,
         typer.Option("--posted", help="Mark a repo as posted, starting its cooldown"),
     ] = None,
+    cancel: Annotated[
+        str | None,
+        typer.Option("--cancel", help="Take a repo's waiting posts out of the gateway's line"),
+    ] = None,
     unmark: Annotated[
         str | None,
         typer.Option("--unmark", help="Clear a repo's cooldown"),
@@ -372,6 +377,21 @@ def run(
             f"[bold green]Marked posted:[/] {posted} "
             f"[dim](on cooldown for {cfg.repo_cooldown_days} days"
             f"{'' if on_gateway else '; not recorded on the gateway'})[/]"
+        )
+        return
+
+    if cancel:
+        gone = gateway.cancel_queued(cfg, cancel)
+        if gone is None:
+            console.print(f"[bold red]The gateway could not cancel {cancel}.[/]")
+            raise typer.Exit(1)
+        if not gone:
+            console.print(f"[yellow]Nothing of {cancel} is waiting.[/]")
+            return
+        console.print(
+            f"[bold green]Cancelled[/] {cancel} [dim]({len(gone)} post(s): "
+            f"{', '.join('#' + str(row['id']) for row in gone)}). "
+            f"Its cooldown stays; --unmark lifts it.[/]"
         )
         return
 

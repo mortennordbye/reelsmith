@@ -827,16 +827,8 @@ async def _hold_row(conn: Any, row: Any, *, bulk: bool = False) -> None:
 
 
 async def _cancel_row(conn: Any, row: Any, *, bulk: bool = False) -> None:
-    if row["state"] == db.QUEUE_PUBLISHED:
-        # Cancelling a post that went out would only make the record wrong.
-        return
-    if row["state"] == db.QUEUE_CLAIMED and not panel.claim_is_stale(row):
-        # A fresh claim is mid-flight and cancelling it races the publish. An
-        # old one is a process that died holding it, and refusing that left
-        # row 55 stuck for nine days with no way to resolve it from here.
-        return
-    await db.set_queue_state(conn, int(row["id"]), db.QUEUE_CANCELLED)
-    log.info("Queue %d cancelled from the admin UI", row["id"])
+    if await db.cancel_queued(conn, int(row["id"])):
+        log.info("Queue %d cancelled from the admin UI", row["id"])
 
 
 @router.post("/queue/{queued_id}/approve", name="approve")

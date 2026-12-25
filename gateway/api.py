@@ -35,6 +35,7 @@ from gateway.models import (
     CoverUploaded,
     FacebookAccountRegistration,
     PostRegistration,
+    QueueCancel,
     Queued,
     QueueSubmission,
     Registered,
@@ -659,6 +660,27 @@ async def list_queue(
             for row in rows
         ]
     }
+
+
+@router.post("/api/queue/cancel", dependencies=[Depends(require_token)])
+async def cancel_queued(request: Request, body: QueueCancel) -> dict:
+    """Cancel every waiting post of one repo, on every platform of one brand.
+
+    Named by brand and repo rather than by row id, because one video is a row
+    per platform and cancelling only some of them publishes the rest. Nothing
+    else in the brand's line moves. The cooldown stays; `--unmark` lifts it.
+    """
+    conn = request.app.state.db
+    wanted = body.repo_full_name.lower()
+    cancelled = []
+    for account_id in await db.accounts_for_brand(conn, body.brand):
+        for row in await db.queued_posts(conn, account_id=account_id):
+            if str(row["repo_full_name"] or "").lower() != wanted:
+                continue
+            if await db.cancel_queued(conn, int(row["id"])):
+                cancelled.append({"id": row["id"], "account_id": account_id, "was": row["state"]})
+    log.info("Cancelled %d post(s) of %s for %s", len(cancelled), wanted, body.brand)
+    return {"cancelled": cancelled}
 
 
 @router.get("/api/covered", dependencies=[Depends(require_token)])
