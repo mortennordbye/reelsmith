@@ -991,7 +991,8 @@ const MeterScene: React.FC<SceneProps> = (props) => {
   const share = Math.max(0, Math.min(1, (it.value ?? 0) / (it.max || 1)));
   const at = cueAt(words, scene, it.label, 0, 10, 0);
   const fill = tween(frame, at, 34);
-  const figure = it.note || `${Math.round(share * 100)}%`;
+  // Three digits, because 0.4 of 100 rounded to a whole number reads 0%.
+  const figure = it.note || `${Number((share * 100).toPrecision(3))}%`;
   const size = fit(figure.length, 220, 110, 920, 0.55);
   return (
     <AbsoluteFill>
