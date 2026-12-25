@@ -2118,7 +2118,7 @@ async def config_slot_accounts(conn: aiosqlite.Connection) -> list[str]:
     """Every account that currently holds config-declared slots.
 
     So that removing an account's lines from `GATEWAY_SLOTS` actually stops it
-    posting. Without this, `_apply_config_slots` would only ever visit accounts
+    posting. Without this, `apply_config_slots` would only ever visit accounts
     still named in the config, and a channel deleted from it would keep its
     slots and keep publishing, which is the opposite of what deleting the lines
     was meant to do.

@@ -254,7 +254,7 @@ def test_a_line_may_name_an_identity_instead_of_a_destination():
     """`brand=` is one line per identity where `account=` is one per platform.
 
     Parsed to a spec rather than resolved here: which destinations a brand
-    covers is a question for the database, and `_apply_config_slots` is where
+    covers is a question for the database, and `apply_config_slots` is where
     a brand matching nothing has to freeze the sweep rather than empty it.
     """
     specs = schedule.parse_slots("08:10 Europe/Oslo brand=thenightlybuild\n12:10 UTC account=UC1")

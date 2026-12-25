@@ -1,7 +1,7 @@
 """What the config-declared schedule does when it cannot tell whose it is.
 
 `GATEWAY_SLOTS` is applied at boot and config is the truth for those rows, so
-`_apply_config_slots` deletes as readily as it inserts. That is correct and it
+`apply_config_slots` deletes as readily as it inserts. That is correct and it
 is why a line that names no account is dangerous: the code has to decide
 between "nobody declared slots for this account" and "I could not work out who
 declared these", and those want opposite actions.
@@ -15,12 +15,15 @@ the feed stops. Reproduced 2026-08-26, F0 in docs/multi-destination-audit.md.
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from gateway import db
 from gateway.app import create_app
-from tests.gateway_harness import ACCOUNT, CHANNEL, PAGE_ID, FakeMeta, settings
+from tests.gateway_harness import ACCOUNT, API_TOKEN, CHANNEL, PAGE_ID, FakeMeta, settings
 
+AUTH = {"authorization": f"Bearer {API_TOKEN}"}
+BASE = "https://gateway"
 SECOND = "17841400000000001"
 THREE_UNNAMED = "06:00 UTC\n10:00 UTC\n17:00 UTC"
 
@@ -310,3 +313,26 @@ async def test_a_paused_destination_keeps_its_slots(cfg, meta):
         app = create_app(named, http=fake_meta, background=False)
         async with app.router.lifespan_context(app):
             assert len(await db.all_slots(app.state.db, CHANNEL)) == 1
+
+
+async def test_a_channel_registered_while_running_gets_its_brands_slots(tmp_path, meta):
+    """dumbrenders got a YouTube channel on 2026-12-25 and it had no slot until
+    the next restart, so nothing queued to it could go out."""
+    cfg = settings(tmp_path, slots="08:10 Europe/Oslo brand=mine\n12:10 UTC brand=other")
+    async with meta.client() as fake_meta:
+        app = create_app(cfg, http=fake_meta, background=False)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as http,
+        ):
+            answer = await http.post(
+                "/api/accounts/youtube",
+                headers=AUTH,
+                json={
+                    "channel_id": CHANNEL, "client_id": "i", "client_secret": "s",
+                    "refresh_token": "r", "username": "@mine", "brand": "mine",
+                },
+            )
+            assert answer.status_code == 200, answer.text
+            slots = await db.all_slots(app.state.db, CHANNEL)
+    assert [(s["hour"], s["minute"], s["tz"]) for s in slots] == [(8, 10, "Europe/Oslo")]
