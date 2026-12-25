@@ -1682,10 +1682,10 @@ def _trial_repost(cfg: Settings, count: int, *, dry: bool = False) -> None:
             "[bold red]No IG_USER_ID for this account.[/] [dim]Trials are Instagram only.[/]"
         )
         raise typer.Exit(1)
-    queue = gateway.fetch_queue(cfg)
+    queue = gateway.fetch_queue(cfg, whole=True)
     if queue is None:
         console.print(
-            "[yellow]Cannot read the gateway queue.[/] "
+            "[yellow]Cannot read the whole gateway queue.[/] "
             "[dim]Refusing rather than queueing a trial twice.[/]"
         )
         raise typer.Exit(1)
@@ -1696,7 +1696,7 @@ def _trial_repost(cfg: Settings, count: int, *, dry: bool = False) -> None:
         )
         return
 
-    results = gateway.fetch_results(cfg, include_trials=True)
+    results = gateway.fetch_results(cfg, include_trials=True, limit=trial_mod.RESULTS_LIMIT)
     runs = results_mod.run_dirs_by_repo(cfg.build_dir)
     exclude = trial_mod.tried(results, queue)
     exclude |= {repo for repo, run in runs.items() if (run / "trial.json").exists()}
@@ -1766,7 +1766,7 @@ def _show_trial_cohort(cfg: Settings) -> None:
     """
     from rich.table import Table
 
-    rows = gateway.fetch_results(cfg, include_trials=True)
+    rows = gateway.fetch_results(cfg, include_trials=True, limit=trial_mod.RESULTS_LIMIT)
     firsts: dict[str, dict] = {}
     for r in rows:
         repo = str(r.get("repo_full_name") or "")

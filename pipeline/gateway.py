@@ -583,27 +583,68 @@ def enqueue(
         return None
 
 
-def fetch_queue(cfg: Settings, *, client: httpx.Client | None = None) -> list[dict] | None:
-    """What the gateway already holds, so a second push can be refused.
+# Where a gateway older than the `complete` marker cut `/api/queue`, per account
+# and oldest first, without saying so.
+_OLD_QUEUE_LIMIT = 200
 
-    None means the question could not be asked, which is different from "the
-    queue is empty" and is why the caller must not read it as a green light.
+
+def _read_queue(
+    cfg: Settings, params: dict, client: httpx.Client | None
+) -> tuple[list[dict], bool] | None:
+    """Rows from `/api/queue` and whether they are all of them. None if unread.
+
+    The gateway deploys itself and the render host is pulled, so either may be
+    the older one. A current gateway says `complete`. An older one ignores
+    `state` and stops at 200 rows, so only a shorter answer is known whole.
     """
     if not _configured(cfg):
         return None
     url = f"{cfg.gateway_url.rstrip('/')}/api/queue"
     try:
         with client or httpx.Client(timeout=_TIMEOUT) as http:
-            response = http.get(url, headers=_headers(cfg), params=_scope(cfg))
+            response = http.get(url, headers=_headers(cfg), params=params)
             response.raise_for_status()
-            return list(response.json().get("queue") or [])
+            body = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         log.debug("Could not read the gateway queue: %s", exc)
         return None
+    rows = body.get("queue") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        log.warning("The gateway answered /api/queue without a queue in it")
+        return None
+    complete = body.get("complete") is True or len(rows) < _OLD_QUEUE_LIMIT
+    if not complete:
+        log.warning(
+            "The gateway is older than this checkout and may have cut the queue at "
+            "%d rows, so the newest posts may be missing", _OLD_QUEUE_LIMIT,
+        )
+    return rows, complete
+
+
+def fetch_queue(
+    cfg: Settings, *, client: httpx.Client | None = None, whole: bool = False
+) -> list[dict] | None:
+    """What the gateway already holds, so a second push can be refused.
+
+    None means the question could not be asked, which is different from "the
+    queue is empty" and is why the caller must not read it as a green light.
+
+    `whole` makes a list that may be cut short None as well, for a caller that
+    decides on what is absent. A listing would rather show what there is.
+    """
+    read = _read_queue(cfg, _scope(cfg), client)
+    if read is None:
+        return None
+    rows, complete = read
+    return None if whole and not complete else rows
 
 
 def fetch_results(
-    cfg: Settings, *, client: httpx.Client | None = None, include_trials: bool = False
+    cfg: Settings,
+    *,
+    client: httpx.Client | None = None,
+    include_trials: bool = False,
+    limit: int | None = None,
 ) -> list[dict]:
     """How the account's own published Reels did, newest first.
 
@@ -611,6 +652,9 @@ def fetch_results(
     non-followers, so its numbers answer a different question, and every
     caller here joins on the repo name: a trial would replace its own first
     post's numbers in the join. `--cohorts trial` and `--trial-repost` ask.
+
+    `limit` reaches past the newest 100 posts, which is where the gateway
+    stops by default. An older gateway ignores it.
 
     An empty list for every failure, and for "no gateway configured", because
     the caller is a prompt builder rather than a guard. Nothing here is worth
@@ -621,9 +665,10 @@ def fetch_results(
     if not _configured(cfg):
         return []
     url = f"{cfg.gateway_url.rstrip('/')}/api/results"
+    params = _scope(cfg) if limit is None else {**_scope(cfg), "limit": limit}
     try:
         with client or httpx.Client(timeout=_TIMEOUT) as http:
-            response = http.get(url, headers=_headers(cfg), params=_scope(cfg))
+            response = http.get(url, headers=_headers(cfg), params=params)
             response.raise_for_status()
             rows = list(response.json().get("results") or [])
             return rows if include_trials else [r for r in rows if not r.get("trial")]
@@ -688,14 +733,19 @@ def fetch_covered_subjects(cfg: Settings, *, client: httpx.Client | None = None)
     }
 
 
+# States of a post that has not gone out and still will.
+_WAITING = ("draft", "approved")
+
+
 def fetch_pending_count(cfg: Settings, *, client: httpx.Client | None = None) -> int | None:
-    """How many posts are waiting to go out, drafts and armed together.
+    """How many videos are waiting on the main schedule, drafts and armed together.
 
     Both count. A draft is a post somebody still has to watch, and the reason
     to stop rendering is that the line is long, not that it is armed.
 
-    None rather than 0 when the gateway cannot be reached, because the two mean
-    opposite things to the caller: 0 invites a batch, and unknown must not.
+    None rather than 0 when the gateway cannot be reached, or when an older one
+    may have cut the list short, because the two mean opposite things to the
+    caller: 0 invites a batch, and unknown must not.
 
     **One destination's queue counts, never the brand's**, and that is the
     whole point of the filter. One render makes a row per destination, so
@@ -705,30 +755,28 @@ def fetch_pending_count(cfg: Settings, *, client: httpx.Client | None = None) ->
 
     The destination is Instagram when the account has one, which is the feed
     the ceiling was calibrated on, and otherwise the first destination the
-    account does have. Before that, an account with no Instagram id sent no
-    parameter at all and counted every account's queue, which is how a second
-    identity's batch would have been stopped by the first one's backlog.
+    account does have, never an unscoped read of every account's queue. So a
+    paused TikTok's backlog of armed rows does not hold up a brand that posts
+    to Instagram.
     """
-    if not _configured(cfg):
-        return None
     destination = (
         cfg.ig_user_id or cfg.youtube_channel_id or cfg.facebook_page_id or cfg.tiktok_open_id
     )
-    params = {"account_id": destination} if destination else {}
-    url = f"{cfg.gateway_url.rstrip('/')}/api/queue"
-    try:
-        with client or httpx.Client(timeout=_TIMEOUT) as http:
-            response = http.get(url, headers=_headers(cfg), params=params)
-            response.raise_for_status()
-            rows = response.json().get("queue") or []
-    except (httpx.HTTPError, ValueError) as exc:
-        log.debug("Could not read the gateway queue: %s", exc)
+    if not destination:
+        # Unscoped, the gateway answers for every account.
         return None
-    # Trial reposts have their own slot and their own ceiling (`pipeline/trial.py`),
-    # so a waiting trial must not stop tonight's render.
-    return sum(
-        1 for row in rows if row.get("state") in {"draft", "approved"} and not row.get("trial")
-    )
+    read = _read_queue(cfg, {"account_id": destination, "state": list(_WAITING)}, client)
+    if read is None:
+        return None
+    rows, complete = read
+    if not complete:
+        return None
+    # Filtered here too, because an older gateway ignores `state`. Trial reposts
+    # have their own slot and their own ceiling (`pipeline/trial.py`), so a
+    # waiting trial must not stop tonight's render.
+    waiting = [r for r in rows if r.get("state") in _WAITING and not r.get("trial")]
+    names = [r.get("video_name") for r in waiting]
+    return len({n for n in names if n}) + sum(1 for n in names if not n)
 
 
 def fetch_accounts(cfg: Settings, *, client: httpx.Client | None = None) -> list[dict] | None:

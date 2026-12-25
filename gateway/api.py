@@ -20,9 +20,9 @@ import re
 from collections.abc import Container
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from gateway import db
@@ -47,6 +47,9 @@ from gateway.models import (
 log = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# `db.QUEUE_STATES`, spelled out because a type cannot be built from it.
+_QueueState = Literal["draft", "approved", "claimed", "published", "failed", "cancelled"]
 
 
 def _account(account_id: str | None, ig_user_id: str | None) -> str | None:
@@ -617,19 +620,25 @@ async def list_queue(
     account_id: str | None = None,
     ig_user_id: str | None = None,
     brand: str | None = None,
+    state: Annotated[list[_QueueState] | None, Query()] = None,
 ) -> dict:
-    """The queue as the Mac sees it, so `--enqueue` can refuse a duplicate.
+    """The queue as the Mac sees it, whole unless `?state=` narrows it.
 
-    `?brand=` is also what the pending count for `--max-queue` reads, so an
-    identity's ceiling counts its own queue rather than everyone's.
+    `state` repeats, and a word that is not a state is a 422: an empty list
+    for a typo would read as "nothing is waiting" and invite a batch.
+
+    `complete` says no row was cut off. This route used to stop at the oldest
+    200 per account without saying so, and a pipeline newer than its gateway
+    has to tell the two apart, since only one of them can be counted.
     """
     rows: list = []
     ids = await _scope_ids(request, account_id, ig_user_id, brand)
     for one in ids:
-        rows += await db.queued_posts(request.app.state.db, account_id=one)
+        rows += await db.queued_posts(request.app.state.db, account_id=one, states=state)
     if len(ids) > 1:
         rows.sort(key=lambda row: (row["position"], row["id"]))
     return {
+        "complete": True,
         "queue": [
             {
                 "id": row["id"],
@@ -829,8 +838,12 @@ async def list_results(
     account_id: str | None = None,
     ig_user_id: str | None = None,
     brand: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=10_000)] = 100,
 ) -> dict:
     """How the published Reels did, for the machine that writes the next one.
+
+    `limit` is how many of each account's newest posts to look at. The default
+    suits the scriptwriter; the trial picker wants posts older than that.
 
     The Posts page answers this for a person. This answers it for the
     scriptwriter, which until now wrote every script as though it were the
@@ -864,7 +877,7 @@ async def list_results(
     readings: dict = {}
     counts: dict = {}
     for one in await _scope_ids(request, account_id, ig_user_id, brand):
-        rows += await db.published_media(conn, one)
+        rows += await db.published_media(conn, one, limit=limit)
         readings.update(await db.latest_insights(conn, one, platform=db.PLATFORM_INSTAGRAM))
         counts.update(await db.reading_counts(conn, one, platform=db.PLATFORM_INSTAGRAM))
 

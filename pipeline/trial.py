@@ -25,6 +25,9 @@ MIN_VIEWS = 500
 # How many trials may wait in the queue at once. One slot a day drains them,
 # so more than a few is a backlog that only ages.
 MAX_WAITING = 3
+# How many of the newest posts to read results for: all of them. The gateway's
+# default is 100, which at three a day is barely past `MIN_AGE_DAYS`.
+RESULTS_LIMIT = 10_000
 
 
 def _published(row: dict) -> datetime | None:
