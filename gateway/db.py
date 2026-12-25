@@ -1727,6 +1727,33 @@ async def set_queue_state(
     await conn.commit()
 
 
+async def cancel_queued(conn: aiosqlite.Connection, queued_id: int) -> bool:
+    """Take one post out of the line. True means it was waiting and now is not.
+
+    One statement, so it cannot race a slot that is claiming the row. A
+    published post stays, because cancelling it would only make the record
+    wrong. A fresh claim stays, because it is mid flight. An old claim is a
+    process that died holding it, and refusing that left row 55 stuck for nine
+    days.
+    """
+    cutoff = iso(now() - CLAIM_STALE_AFTER)
+    cursor = await conn.execute(
+        """
+        UPDATE queued_posts SET state = ?, failure = NULL
+        WHERE id = ? AND (
+            state IN (?, ?, ?)
+            OR (state = ? AND COALESCE(claimed_at, created_at) <= ?)
+        )
+        """,
+        (
+            QUEUE_CANCELLED, queued_id,
+            QUEUE_DRAFT, QUEUE_APPROVED, QUEUE_FAILED, QUEUE_CLAIMED, cutoff,
+        ),
+    )
+    await conn.commit()
+    return cursor.rowcount > 0
+
+
 async def claim_queued(conn: aiosqlite.Connection, queued_id: int) -> bool:
     """Move an approved post to `claimed`. True means this caller may publish.
 

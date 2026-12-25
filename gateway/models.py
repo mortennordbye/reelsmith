@@ -428,6 +428,15 @@ class CoveredSubject(BaseModel):
     source: str = Field(default="", max_length=32)
 
 
+class QueueCancel(BaseModel):
+    """Take one repo's waiting posts out of one brand's line."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    brand: str = Field(pattern=BRAND_NAME)
+    repo_full_name: str = Field(min_length=3, max_length=200)
+
+
 class RunVideo(BaseModel):
     """One video's line in a run report, for a person reading the panel."""
 
