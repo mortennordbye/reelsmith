@@ -174,3 +174,15 @@ class TestWorkerContract:
         # worker, which this interpreter cannot import, so assert on the source.
         src = Path(_cfg().chatterbox_worker).read_text()
         assert "TARGET_PEAK = 0.707" in src
+
+
+@pytest.mark.parametrize(
+    ("text", "threads"), [("300000 100000", "3"), ("50000 100000", "1"), ("max 100000", None)]
+)
+def test_the_voice_worker_is_held_to_the_containers_cpu_quota(monkeypatch, tmp_path, text, threads):
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    quota = tmp_path / "cpu.max"
+    quota.write_text(text)
+
+    assert tts._thread_env(quota).get("OMP_NUM_THREADS") == threads
+    assert "OMP_NUM_THREADS" not in tts._thread_env(tmp_path / "missing")

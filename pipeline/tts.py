@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import Protocol
 
@@ -133,6 +134,25 @@ class KokoroBackend:
         return out_path
 
 
+def _thread_env(cpu_max: Path = Path("/sys/fs/cgroup/cpu.max")) -> dict[str, str]:
+    """The environment for the voice worker, with torch held to the CPU quota.
+
+    Torch starts a thread per core it can see. In a container capped at 3 of 6
+    cores the kernel then stops all of them for part of every period: the same
+    layer took 3.2 s on 6 threads and 1.2 s on 3, measured on the render host.
+    """
+    env = dict(os.environ)
+    try:
+        quota, period = cpu_max.read_text().split()
+        cores = max(int(quota) // int(period), 1)
+    except (OSError, ValueError):
+        # No cgroup, or "max", which is no quota.
+        return env
+    env.setdefault("OMP_NUM_THREADS", str(cores))
+    env.setdefault("MKL_NUM_THREADS", str(cores))
+    return env
+
+
 class ChatterboxBackend:
     """My own voice, cloned. Runs in a subprocess, deliberately.
 
@@ -200,6 +220,7 @@ class ChatterboxBackend:
             # The clock is per line, since one call now speaks a whole episode
             # and a timeout written for one line would kill the fourteenth.
             timeout=self.cfg.chatterbox_timeout_s * max(len(items), 1),
+            env=_thread_env(),
         )
 
         # The worker reports on the last line of stdout. Everything above it is
