@@ -18,8 +18,8 @@ import logging
 import os
 import re
 import shutil
-import statistics
 import subprocess
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -34,6 +34,10 @@ MAX_DEMO_BYTES = 40 * 1024 * 1024
 # demo cue later carries on from there, so this holds both without staging a
 # file the render has to seek through.
 DEMO_SECONDS = 12
+# What the opening needs left of the clip, and how much of the frame has to hold
+# something for the video to open there. See `_opening_start`.
+OPENING_SECONDS = 4
+MIN_OPENING_BUSY = 0.12
 # Narrower than this is an icon or a badge, not a demo.
 MIN_DEMO_WIDTH = 400
 
@@ -284,38 +288,42 @@ def _webp_to_mp4(raw: Path, out: Path, ffmpeg: str, env: dict[str, str] | None) 
             raise RuntimeError(f"ffmpeg exited {proc.returncode} on an animated WebP")
 
 
-def _first_full_frame(
+def _opening_start(
     clip: Path, seconds: float, ffmpeg: str, env: dict[str, str] | None
-) -> float:
-    """Where the clip stops being a blank page or a title on one.
+) -> float | None:
+    """Where in the clip the video can open, or None when nowhere is good enough.
 
-    It opens the video, and many start on a white frame that fades in, which
-    would put nothing on screen in the one second that decides. A quarter of a
-    second at a time, the first frame with a fair share of the detail of the
-    fullest one. Zero when it cannot be measured.
+    The clip holds the second that decides, and many start on a title card or an
+    empty terminal. Four times a second, this counts how much of the middle of
+    the frame differs from its commonest shade: a title on a page is under a
+    tenth, an app window a fifth or more. The first moment that stays full for a
+    second is the start. None leaves the project page as the opening, which is
+    also the answer when it cannot be measured.
     """
-    w, h, rate, look = 32, 18, 4, min(5.0, seconds - 4)
-    if look <= 0:
-        return 0.0
+    w, h, rate = 64, 36, 4
     try:
         raw = subprocess.run(  # noqa: S603 - argv list, no shell
             [
-                ffmpeg, "-loglevel", "error", "-i", str(clip), "-t", str(look), "-r", str(rate),
-                "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "-",
+                ffmpeg, "-loglevel", "error", "-i", str(clip), "-r", str(rate), "-vf",
+                f"crop=iw*0.84:ih*0.84,scale={w}:{h},format=gray", "-f", "rawvideo", "-",
             ],
             check=True, capture_output=True, timeout=60, env=env,
         ).stdout
-    except Exception as exc:  # noqa: BLE001 - it then starts at the start
-        log.info("Could not look for a blank opening in %s: %s", clip, exc)
-        return 0.0
+    except Exception as exc:  # noqa: BLE001 - the page opens instead
+        log.info("Could not look for an opening in %s: %s", clip, exc)
+        return None
     size = w * h
-    detail = [
-        statistics.pstdev(raw[i : i + size]) for i in range(0, len(raw) - size + 1, size)
-    ]
-    if not detail:
-        return 0.0
-    enough = 0.35 * max(detail)
-    return next(i for i, d in enumerate(detail) if d >= enough) / rate
+    full: list[bool] = []
+    for i in range(0, len(raw) - size + 1, size):
+        shades = Counter(v // 8 for v in raw[i : i + size])
+        common = shades.most_common(1)[0][0]
+        busy = sum(n for shade, n in shades.items() if abs(shade - common) > 1) / size
+        full.append(busy >= MIN_OPENING_BUSY)
+    last = max(0, int((seconds - OPENING_SECONDS) * rate))
+    for i in range(min(last + 1, len(full))):
+        if all(full[i : i + rate]):
+            return i / rate
+    return None
 
 
 def _fetch_demo(
@@ -380,9 +388,12 @@ def _convert_demo(
     if w < MIN_DEMO_WIDTH or seconds < 1:
         log.info("Demo for %s is %dx%d, %.1fs; too small to show", full_name, w, h, seconds)
         return None
-    start = _first_full_frame(out, seconds, ffmpeg, env)
-    log.info("Demo for %s: %dx%d, %.1fs from %.2fs, %s", full_name, w, h, seconds, start, url)
-    return {"file": out.name, "w": w, "h": h, "seconds": round(seconds, 2), "start": start}
+    start = _opening_start(out, seconds, ffmpeg, env)
+    log.info("Demo for %s: %dx%d, %.1fs, opening at %s, %s", full_name, w, h, seconds, start, url)
+    return {
+        "file": out.name, "w": w, "h": h, "seconds": round(seconds, 2), "start": start,
+        "name": url.split("?")[0].rsplit("/", 1)[-1],
+    }
 
 
 def fetch_picture(

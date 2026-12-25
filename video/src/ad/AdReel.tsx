@@ -201,10 +201,11 @@ const Grain: React.FC = () => (
  * A scene arrives as a camera pulling back through it and leaves by pushing on
  * into the next, over the frames where the two overlap.
  */
-const Shell: React.FC<{ dur: number; children: React.ReactNode; cut?: boolean; last?: boolean }> = ({ dur, children, cut, last }) => {
+const Shell: React.FC<{ dur: number; children: React.ReactNode; cut?: boolean; last?: boolean; first?: boolean }> = ({ dur, children, cut, last, first }) => {
   const frame = useCurrentFrame();
   if (cut) return <AbsoluteFill>{children}</AbsoluteFill>;
-  const inT = tween(frame, 0, 16);
+  // The opening clip is sharp on frame 0: a fade in would spend the first half second on a blur.
+  const inT = first ? 1 : tween(frame, 0, 16);
   const outT = last ? 0 : interpolate(frame, [dur - OVERLAP, dur], [0, 1], { ...clamp, easing: Easing.in(Easing.cubic) });
   const scale = interpolate(inT, [0, 1], [1.12, 1]) * interpolate(outT, [0, 1], [1, 1.14]);
   const blur = (1 - inT) * 18 + outT * 22;
@@ -1394,7 +1395,7 @@ export const AdReel: React.FC<VideoSpec> = (spec) => {
         const tail = cut || i === scenes.length - 1 ? 0 : OVERLAP;
         return (
           <Sequence key={i} from={s.fromFrame} durationInFrames={dur + tail}>
-            <Shell dur={dur + tail} cut={cut}>
+            <Shell dur={dur + tail} cut={cut} first={i === 0 && !!s.demo}>
               <Scene scene={s} words={words} spec={spec} hero={hero} />
             </Shell>
           </Sequence>

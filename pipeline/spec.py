@@ -77,6 +77,8 @@ AD_INTRO_MAX_SECONDS = 7.0
 _PAGE_CAN_REPLACE = (CueKind.DEMO, CueKind.HUD, CueKind.GLASS, CueKind.FILES, CueKind.REPO_CARD)
 # How many beats after the opening the page may wait for the name.
 _PAGE_WITHIN = 3
+# How long the page is read for before a longer beat goes back to the clip.
+_PAGE_SECONDS = 2.6
 # A demo cue with less of the clip than this left starts it over.
 _MIN_CLIP_LEFT_SECONDS = 1.5
 
@@ -316,6 +318,7 @@ def build_spec(
     star_series: list[StarPoint] | None = None,
     demo: DemoClip | None = None,
     picture: Picture | None = None,
+    open_on_clip: bool = False,
 ) -> VideoSpec:
     fps = cfg.fps
     # A short tail so the last word isn't clipped and the outro can breathe.
@@ -372,7 +375,7 @@ def build_spec(
     # measured on 2026-12-25 (median 830 views against 238) and the still page
     # held the seconds that decide. The scene keeps its kind and its image: the
     # cover, the classic fallback and the hook all read those.
-    if cfg.reel_format == "ad" and scenes and demo:
+    if cfg.reel_format == "ad" and open_on_clip and scenes and demo:
         scenes[0] = scenes[0].model_copy(update={"demo": demo})
         page = _page_beat(script.visual_cues, repo.name)
         if page is not None:
@@ -481,6 +484,27 @@ def build_spec(
                 picture=picture if kind == CueKind.SCREEN else None,
             )
         )
+
+    # A page beat that runs long goes back to the clip, unless a demo cue later
+    # already does. The page is an address and two lines, read in under three
+    # seconds, and the voice is by then saying what the tool does.
+    if scenes and scenes[0].demo and demo and not any(s.demo for s in scenes[1:]):
+        read = int(_PAGE_SECONDS * fps)
+        at = next((i for i, s in enumerate(scenes) if i and s.kind == CueKind.SCREENSHOT), None)
+        if at is not None and scenes[at].durationInFrames >= read + min_frames:
+            page_scene = scenes[at]
+            scenes[at : at + 1] = [
+                page_scene.model_copy(update={"durationInFrames": read}),
+                page_scene.model_copy(
+                    update={
+                        "kind": CueKind.DEMO,
+                        "fromFrame": page_scene.fromFrame + read,
+                        "durationInFrames": page_scene.durationInFrames - read,
+                        "imageSrc": None,
+                        "demo": demo,
+                    }
+                ),
+            ]
 
     if outro:
         scenes.append(

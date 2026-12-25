@@ -187,13 +187,14 @@ both.
 """
 
 
-def _media_block(clip: bool, pictures: list[dict[str, str]]) -> str:
+def _media_block(clip: str, pictures: list[dict[str, str]]) -> str:
     """What the pipeline can show of this project, so the script asks for it.
 
     The script used to ask for a demo blind: 109 of 334 READMEs held one and
-    27 of 220 videos showed it.
+    27 of 220 videos showed it. `clip` is "opens", "later" for one that starts
+    too empty to open on, or "" for none.
     """
-    if clip:
+    if clip == "opens":
         lines = [
             "**The project's own clip was found, and it opens the video under the hook.**",
             "Give the beat that first says the project's name a `screenshot` cue. It shows",
@@ -201,6 +202,11 @@ def _media_block(clip: bool, pictures: list[dict[str, str]]) -> str:
             "it. Say the name in the second or third beat. The beat right after the opening",
             "is never a `demo`. One later `demo` cue carries the clip on, for the sentence",
             "that says how it is used.",
+        ]
+    elif clip:
+        lines = [
+            "The project has a clip of its own. Use one `demo` cue, early, for the sentence",
+            "that says what the tool does.",
         ]
     else:
         lines = ["The README has no clip that can be shown, so do not use a `demo` cue."]
@@ -223,7 +229,7 @@ def _build_prompt(
     cfg: Settings,
     past: list[PastPost] | None = None,
     *,
-    clip: bool = False,
+    clip: str = "",
     pictures: list[dict[str, str]] | None = None,
 ) -> str:
     facts = [
@@ -525,13 +531,14 @@ _AD_CUES = """visual_cues
     order they must reconstruct the whole script, because screen time comes
     from them. Keep each to one or two sentences, about 15 words.
 
-    The video opens under the hook, on the project's own clip when it has one
-    and on its README hero when it has not. The pipeline adds that, and the
-    FIRST cue plays under it: its device is never drawn, so make it a
+    The video opens under the hook, on the project's own clip when it has a
+    good one and on its README hero when it has not. The pipeline adds that,
+    and the FIRST cue plays under it: its device is never drawn, so make it a
     repo_card whose spoken_excerpt is the opening line of the script, and keep
-    that line short. After it, every beat is one of these devices. Together they are meant to look like a considered product
-    film about this repository rather than a slide deck, so for each beat pick
-    the device that SHOWS what its sentence says:
+    that line short. After it, every beat is one of these devices. Together
+    they are meant to look like a considered product film about this repository
+    rather than a slide deck, so for each beat pick the device that SHOWS what
+    its sentence says:
 
       statement  title = one short line, at most 32 characters, set huge on
                  paper with a hard cut. For the sentence that lands a point on
@@ -720,7 +727,7 @@ def write_script(
     repo: RepoCandidate,
     cfg: Settings,
     *,
-    clip: bool = False,
+    clip: str = "",
     pictures: list[dict[str, str]] | None = None,
 ) -> tuple[VideoScript, dict[str, Any]]:
     """Generate the script. Returns (script, raw_envelope) so callers can

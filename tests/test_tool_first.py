@@ -14,6 +14,7 @@ from conftest import candidate, captions_from
 from pydantic import ValidationError
 from test_ad_format import ad_script, cfg
 
+import main
 from pipeline import extras
 from pipeline.models import CueKind, DemoClip, Picture
 from pipeline.scriptwriter import _build_prompt, _media_block
@@ -24,13 +25,14 @@ RAW = "https://raw.githubusercontent.com/o/r/HEAD"
 HUD = {"kind": "hud", "items": [{"label": "x"}, {"label": "y"}]}
 
 
-def spec_of(*cues, words, demo=CLIP, picture=None, name="acme/pixel-perch"):
+def spec_of(*cues, words, demo=CLIP, picture=None, opens=True):
     script = ad_script({"kind": "repo_card", "spoken_excerpt": "z y"}, *cues)
     return build_spec(
-        candidate(name), script, captions_from(words), 14.0, "v.wav", cfg(),
+        candidate("acme/pixel-perch"), script, captions_from(words), 14.0, "v.wav", cfg(),
         screenshot_src="hero.png",
         demo=DemoClip(**demo) if demo else None,
         picture=Picture(**picture) if picture else None,
+        open_on_clip=opens,
     )
 
 
@@ -48,6 +50,12 @@ def test_without_a_clip_the_page_opens_as_before():
     assert spec.scenes[1].kind is CueKind.HUD
 
 
+def test_a_clip_that_cannot_open_still_shows_where_the_script_put_it():
+    spec = spec_of({"kind": "demo", "spoken_excerpt": "a b"}, words="z y a b", opens=False)
+    assert spec.scenes[0].demo is None
+    assert spec.scenes[1].kind is CueKind.DEMO and spec.scenes[1].demo.start == 0.5
+
+
 def test_the_page_comes_where_the_voice_names_the_tool():
     spec = spec_of(
         {"kind": "statement", "title": "No switch", "spoken_excerpt": "a b c"},
@@ -61,6 +69,23 @@ def test_the_page_comes_where_the_voice_names_the_tool():
     # The later clip carries on from where the opening left it.
     opened = spec.scenes[0].durationInFrames / spec.fps
     assert spec.scenes[3].demo.start == pytest.approx(0.5 + opened)
+
+
+def test_a_long_page_beat_goes_back_to_the_clip():
+    long = " ".join("abcdefghijklm")
+    spec = spec_of(
+        {**HUD, "spoken_excerpt": f"pixel perch {long}"},
+        {"kind": "stat", "stat_value": "3", "spoken_excerpt": "n o p"},
+        words=f"z y pixel perch {long} n o p",
+    )
+    opening, page, clip, stat = spec.scenes[:4]
+    assert [s.kind for s in (page, clip, stat)] == [
+        CueKind.SCREENSHOT, CueKind.DEMO, CueKind.STAT,
+    ]
+    assert page.durationInFrames == int(2.6 * spec.fps)
+    assert clip.fromFrame == page.fromFrame + page.durationInFrames
+    assert stat.fromFrame == clip.fromFrame + clip.durationInFrames
+    assert clip.demo.start > opening.demo.start
 
 
 def test_a_clip_that_is_used_up_starts_over():
@@ -134,13 +159,13 @@ def test_pictures_are_named_stills_with_their_text():
 
 
 def test_the_prompt_says_what_can_be_shown():
-    with_clip = _media_block(True, [{"name": "app.png", "alt": "Main", "url": "u"}])
+    with_clip = _media_block("opens", [{"name": "app.png", "alt": "Main", "url": "u"}])
     assert "opens the video" in with_clip and "- app.png (Main)" in with_clip
-    without = _media_block(False, [])
+    without = _media_block("", [])
     assert "do not use a `demo`" in without and "no pictures" in without
     repo = candidate("a/b")
-    assert "What can be shown\n" in _build_prompt(repo, cfg("ad"), clip=True)
-    assert "What can be shown\n" not in _build_prompt(repo, cfg("classic"), clip=True)
+    assert "What can be shown\n" in _build_prompt(repo, cfg("ad"), clip="opens")
+    assert "What can be shown\n" not in _build_prompt(repo, cfg("classic"), clip="opens")
 
 
 def _webp(path, frames, size=(480, 270)):
@@ -182,9 +207,24 @@ def test_a_moving_webp_becomes_the_clip_and_a_blank_start_is_skipped(tmp_path, m
     meta = extras.fetch_demo(readme, "o/r", tmp_path, tmp_path)
     assert (meta["w"], meta["h"]) == (480, 270)
     assert meta["seconds"] == pytest.approx(7.5, abs=0.2)
-    assert 2.0 <= meta["start"] <= 3.0
+    assert 2.0 <= meta["start"] <= 3.5
     subprocess.run([tools[1], str(tmp_path / "demo.mp4")], check=True, capture_output=True)
     assert not (tmp_path / "demo-source").exists()
+
+
+def test_a_clip_of_title_cards_does_not_open_the_video(tmp_path, monkeypatch, tools):
+    from PIL import Image, ImageDraw
+
+    frames = []
+    for n in range(24):
+        im = Image.new("RGB", (480, 270), "white")
+        ImageDraw.Draw(im).rectangle([200, 125, 280, 135 + n % 3], fill="black")
+        frames.append(im)
+    frames[0].save(tmp_path / "t.webp", save_all=True, append_images=frames[1:], duration=250)
+    _served(monkeypatch, {"t.webp": tmp_path / "t.webp"})
+    meta = extras.fetch_demo("![](t.webp)", "o/r", tmp_path, tmp_path)
+    assert meta["start"] is None and main._clip_use(meta) == "later"
+    assert main._clip_use({"file": "demo.mp4"}) == "later" and main._clip_use(None) == ""
 
 
 def test_a_picture_is_fetched_by_name_and_a_small_one_is_not_shown(tmp_path, monkeypatch, tools):

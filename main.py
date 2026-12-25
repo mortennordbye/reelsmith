@@ -700,7 +700,7 @@ def _render_one(
     else:
         console.rule("[bold]2/5  Writing the script with Claude Code")
         with console.status("Claude is researching and writing..."):
-            script, envelope = write_script(repo, cfg, clip=bool(clip), pictures=pictures)
+            script, envelope = write_script(repo, cfg, clip=_clip_use(clip), pictures=pictures)
         script_path.write_text(script.model_dump_json(indent=2))
         # Keep the envelope: it carries the web-search count and cost, which is
         # how you audit whether research actually happened.
@@ -826,6 +826,7 @@ def _render_one(
         star_series=star_series,
         demo=demo,
         picture=picture,
+        open_on_clip=_clip_use(clip) == "opens",
         # The ask is audio no visual cue was written for, so the spec needs to
         # know its words to give it a scene of its own.
         spoken_cta=cta_line,
@@ -929,6 +930,17 @@ def _readme_sections(
     return out
 
 
+def _clip_use(clip: dict | None) -> str:
+    """How the video uses the clip: it "opens" it, comes "later", or "" for none.
+
+    A `demo.json` from before openings were measured has no start, so an old
+    run resumes the way it was written.
+    """
+    if not clip:
+        return ""
+    return "opens" if clip.get("start") is not None else "later"
+
+
 def _product_media(
     cfg: Settings, repo: RepoCandidate, run_dir: Path
 ) -> tuple[dict | None, list[dict[str, str]]]:
@@ -941,8 +953,10 @@ def _product_media(
         clip = extras.fetch_demo(
             repo.readme, repo.full_name, run_dir, cfg.video_dir, cfg.github_token
         )
-    found = extras.pictures(repo.readme, repo.full_name)
-    console.print(f"  [dim]clip: {'found' if clip else 'none'}; pictures: {len(found)}[/]")
+    # The clip itself is not also a still picture of the product.
+    source = (clip or {}).get("name")
+    found = [p for p in extras.pictures(repo.readme, repo.full_name) if p["name"] != source]
+    console.print(f"  [dim]clip: {_clip_use(clip) or 'none'}; pictures: {len(found)}[/]")
     return clip, found
 
 
@@ -971,7 +985,7 @@ def _device_data(
     if clip:
         demo = DemoClip(
             src=renderer.stage_asset(run_dir / clip["file"], cfg.video_dir, run_key),
-            w=clip["w"], h=clip["h"], seconds=clip["seconds"], start=clip.get("start", 0.0),
+            w=clip["w"], h=clip["h"], seconds=clip["seconds"], start=clip.get("start") or 0.0,
         )
     picture = None
     wanted = next((c.picture for c in script.visual_cues if c.kind == CueKind.SCREEN), None)
