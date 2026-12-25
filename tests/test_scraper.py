@@ -805,3 +805,46 @@ def test_the_client_never_fetches_a_page_the_caller_does_not_ask_for(monkeypatch
 
     assert len(first_ten) == 10
     assert pages == [1]
+
+
+def _item(spdx, description, *, stars=20_000, topics=()):
+    return {
+        "name": "thing", "full_name": "a/thing", "description": description,
+        "stargazers_count": stars, "topics": list(topics), "license": {"spdx_id": spdx},
+    }
+
+
+@pytest.mark.parametrize(
+    ("item", "passes"),
+    [
+        (_item("AGPL-3.0", "A fast file explorer for Windows"), True),
+        (_item("GPL-3.0", "Run unmodified apps on Android"), True),
+        # An app with no AI or developer word in it is still on topic.
+        (_item("MIT", "Convert 300 formats offline by drag and drop"), True),
+        # A library under copyleft, a famous app and no licence at all stay out.
+        (_item("GPL-3.0", "An agent framework", topics=["ai"]), False),
+        (_item("AGPL-3.0", "Remote desktop for Windows", stars=137_000), False),
+        (_item(None, "A fast file explorer for Windows"), False),
+        (_item("MIT", "A recipe collection"), False),
+    ],
+)
+def test_copyleft_is_for_apps_a_viewer_runs(item, passes):
+    assert scraper._passes_hard_filters(item) is passes
+
+
+@pytest.mark.parametrize(
+    ("description", "topics"),
+    [
+        ("Cross-platform adult content client for Windows", []),
+        ("Offline gallery for Android", ["hentai"]),
+        ("本地优先的 Windows 任务管理器 GPU", []),
+        ("Aimbot for Windows games", []),
+    ],
+)
+def test_some_apps_never_reach_an_account_nobody_reviews(description, topics):
+    assert not scraper._passes_hard_filters(_item("MIT", description, topics=topics))
+
+
+def test_an_english_description_with_a_translation_still_passes():
+    text = "One radio, never offline. Native AirDrop on Windows over your Wi-Fi ｜ 一块网卡"
+    assert scraper._passes_hard_filters(_item("MIT", text))

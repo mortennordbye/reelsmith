@@ -52,6 +52,11 @@ PERMISSIVE_LICENSES = {
     "0BSD",
 }
 
+# Allowed for something a viewer installs and runs, and for nothing else. The
+# copyleft binds whoever ships the code on, which matters for a library and not
+# for a file manager. The end card names the licence. Agreed 2026-12-25.
+APP_LICENSES = {"GPL-2.0", "GPL-3.0", "AGPL-3.0"}
+
 # Matched against the repo's declared topics.
 RELEVANT_TOPICS = {
     "ai", "artificial-intelligence", "machine-learning", "deep-learning",
@@ -92,6 +97,19 @@ NAME_BLOCKLIST_RE = re.compile(
     r"awesome|roadmap|interview|cheat[- ]?sheet|tutorial|course|free-|-book|30-days|100-days",
     re.IGNORECASE,
 )
+
+# Never on an account nobody reviews. Letting any app on topic brought an adult
+# content client to sixth place the first time it ran.
+UNSAFE_RE = re.compile(
+    r"\b(hentai|porn\w*|nsfw|adult[- ]content|18\+|xxx|r18|onlyfans|nud(e|es|ity|ify)|undress"
+    r"|pirat\w*|warez|torrents?|keygen|crack(ed|s)?|cheats?|aimbot|wallhack|casino|gambling"
+    r"|stealer|keylogger|ransomware)\b|成人|色情|破解|外挂|(?<![a-z0-9])r-?18(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+# A description more than this much CJK has a README to match, and that README is
+# the opening shot for an audience reading English.
+_CJK_SHARE = 0.25
 
 
 # --------------------------------------------------------------------------
@@ -248,7 +266,7 @@ def _is_relevant(item: dict[str, Any]) -> bool:
     if NAME_BLOCKLIST_RE.search(full_name):
         return False
 
-    if topics & RELEVANT_TOPICS:
+    if topics & RELEVANT_TOPICS or _item_is_own_machine(item):
         return True
 
     # Topic-less repos are common and often the most interesting, so fall back
@@ -263,10 +281,18 @@ def _passes_hard_filters(item: dict[str, Any]) -> bool:
         return False
     if item.get("is_template"):
         return False
+    description = item.get("description") or ""
+    about = " ".join([item.get("full_name") or "", description, *(item.get("topics") or [])])
+    if UNSAFE_RE.search(about.replace("_", " ")):
+        return False
+    if len(_CJK_RE.findall(description)) > _CJK_SHARE * max(len(description), 1):
+        return False
     spdx = (item.get("license") or {}).get("spdx_id")
     # Client-side, deliberately: GitHub ANDs repeated `license:` qualifiers, so
     # putting this allowlist in the query string would match nothing at all.
-    if spdx not in PERMISSIVE_LICENSES:
+    if spdx not in PERMISSIVE_LICENSES and not (
+        spdx in APP_LICENSES and _item_is_own_machine(item)
+    ):
         return False
     return _is_relevant(item)
 
@@ -489,8 +515,19 @@ def _is_own_machine(cand: RepoCandidate) -> bool:
     Never a famous one. One fast repo flattens everybody else's velocity, and
     then the flat score alone put `moby/moby` at one star a day over a breakout.
     """
-    about = " ".join([cand.description, *cand.topics])
-    return cand.stars <= _FAMOUS_STARS and bool(_OWN_MACHINE_RE.search(about))
+    return _own_machine(cand.stars, cand.description, cand.topics)
+
+
+def _item_is_own_machine(item: dict[str, Any]) -> bool:
+    """The same question of a raw search result, before it is a candidate."""
+    return _own_machine(
+        item.get("stargazers_count") or 0, item.get("description"), item.get("topics")
+    )
+
+
+def _own_machine(stars: int, description: str | None, topics: list[str] | None) -> bool:
+    about = " ".join([description or "", *(topics or [])])
+    return stars <= _FAMOUS_STARS and bool(_OWN_MACHINE_RE.search(about))
 
 
 def _shortlist(candidates: list[RepoCandidate], enrich_top: int) -> list[RepoCandidate]:
