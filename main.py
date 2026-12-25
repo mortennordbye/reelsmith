@@ -284,7 +284,7 @@ def run(
         str | None,
         typer.Option(
             "--at",
-            help="With --enqueue, pin the Reel to a time, e.g. 2026-12-13T07:30 (local time)",
+            help="With --enqueue, pin the post on every platform, e.g. 2026-12-13T07:30 (local)",
         ),
     ] = None,
     episode: Annotated[
@@ -2552,6 +2552,7 @@ def _enqueue_run(
         approved=approved,
         recipe=recipe,
         hook=hook,
+        pin=pin,
     )
 
     tiktok_result = _enqueue_tiktok(
@@ -2565,6 +2566,7 @@ def _enqueue_run(
         approved=approved,
         recipe=recipe,
         hook=hook,
+        pin=pin,
     )
 
     facebook_result = _enqueue_facebook(
@@ -2578,6 +2580,7 @@ def _enqueue_run(
         approved=approved,
         recipe=recipe,
         hook=hook,
+        pin=pin,
     )
 
     # One row is enough to call this queued; none is a failure, and it is a
@@ -2652,6 +2655,7 @@ def _enqueue_youtube(
     approved: bool,
     recipe: str = "",
     hook: str = "",
+    pin: datetime | None = None,
 ) -> dict | None:
     """Queue the same render on the YouTube channel, if one is configured.
 
@@ -2703,6 +2707,7 @@ def _enqueue_youtube(
         title=title,
         recipe=recipe,
         hook=hook,
+        slot_override=pin,
     )
     if result is None:
         console.print(
@@ -2731,6 +2736,7 @@ def _enqueue_tiktok(
     approved: bool,
     recipe: str = "",
     hook: str = "",
+    pin: datetime | None = None,
 ) -> dict | None:
     """Queue the same render on TikTok, if an open id is configured.
 
@@ -2774,6 +2780,7 @@ def _enqueue_tiktok(
         title=title,
         recipe=recipe,
         hook=hook,
+        slot_override=pin,
     )
     if result is None:
         console.print(
@@ -2802,6 +2809,7 @@ def _enqueue_facebook(
     approved: bool,
     recipe: str = "",
     hook: str = "",
+    pin: datetime | None = None,
 ) -> dict | None:
     """Queue the same render on a Facebook Page, if one is configured.
 
@@ -2843,6 +2851,7 @@ def _enqueue_facebook(
         account=cfg.facebook_page_id,
         recipe=recipe,
         hook=hook,
+        slot_override=pin,
     )
     if result is None:
         console.print(

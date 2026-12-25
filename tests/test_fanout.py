@@ -23,6 +23,7 @@ it would otherwise be decided.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -109,6 +110,15 @@ def test_one_render_makes_four_rows(cfg, run, queued):
     main._enqueue_run(cfg, run, approved=True)
 
     assert accounts(queued) == ["instagram", CHANNEL, OPEN_ID, PAGE_ID]
+
+
+def test_a_pinned_time_reaches_every_destination(cfg, run, queued):
+    """Only the Reel was pinned until 2026-12-25, so the other three rows went
+    behind the waiting line and the video came out on four different days."""
+    when = datetime(2026, 12, 26, 6, 30, tzinfo=UTC)
+    main._enqueue_run(cfg, run, approved=True, pin=when)
+
+    assert [row["slot_override"] for row in queued] == [when] * 4
 
 
 def test_the_media_goes_up_once(cfg, run, queued):
