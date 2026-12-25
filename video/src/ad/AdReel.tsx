@@ -145,6 +145,21 @@ const linesOf = (words: Word[], last: number): Line[] => {
   return out;
 };
 
+/** Less of a line than this left after the intro is a flash, not a caption. */
+const MIN_CUT_LINE = 15;
+
+/**
+ * The lines to show once the hook leaves the screen at `intro`.
+ *
+ * The intro has a minimum length, so the voice can be inside a sentence when it
+ * ends. That sentence keeps its caption and starts at the cut. Its words keep
+ * their own frames, so the ones already said are lit when it appears.
+ */
+const linesAfter = (lines: Line[], intro: number): Line[] =>
+  lines
+    .filter((l) => l.start >= intro || (l.words[l.words.length - 1].at >= intro && l.end - intro >= MIN_CUT_LINE))
+    .map((l) => ({ ...l, start: Math.max(l.start, intro) }));
+
 /* ------------------------------------------------------------ ground */
 
 const Lights: React.FC = () => {
@@ -956,6 +971,17 @@ const DiffScene: React.FC<SceneProps> = ({ scene }) => {
   );
 };
 
+/**
+ * The meter's scale at each quarter, exact or absent. A rounded tick is a wrong
+ * number, so a whole whose quarters need more than two decimals names its ends only.
+ */
+const axisLabel = (t: number, max: number) => {
+  const exact = (n: number) => Number(n.toPrecision(12));
+  const clean = [0.25, 0.5, 0.75].every((q) => exact(q * max) === Number((q * max).toFixed(2)));
+  if (t > 0 && t < 1 && !clean) return null;
+  return exact(t * max).toLocaleString("en-US", { maximumFractionDigits: 12 });
+};
+
 /** One ratio on a rail with its scale, filling as the voice names it. */
 const MeterScene: React.FC<SceneProps> = (props) => {
   const { scene, words } = props;
@@ -965,7 +991,8 @@ const MeterScene: React.FC<SceneProps> = (props) => {
   const share = Math.max(0, Math.min(1, (it.value ?? 0) / (it.max || 1)));
   const at = cueAt(words, scene, it.label, 0, 10, 0);
   const fill = tween(frame, at, 34);
-  const figure = it.note || `${Math.round(share * 100)}%`;
+  // Three digits, because 0.4 of 100 rounded to a whole number reads 0%.
+  const figure = it.note || `${Number((share * 100).toPrecision(3))}%`;
   const size = fit(figure.length, 220, 110, 920, 0.55);
   return (
     <AbsoluteFill>
@@ -979,7 +1006,7 @@ const MeterScene: React.FC<SceneProps> = (props) => {
           {[0, 0.25, 0.5, 0.75, 1].map((t) => (
             <div key={t} style={{ position: "absolute", left: `${t * 100}%`, top: 70, transform: t === 1 ? "translateX(-100%)" : t ? "translateX(-50%)" : undefined, fontFamily: font.mono, fontSize: 22, color: c.inkFaint, opacity: tween(frame, 6, 14) }}>
               <div style={{ width: 1, height: 10, background: hair, margin: t === 1 ? "0 0 6px auto" : t ? "0 auto 6px" : "0 0 6px" }} />
-              {count(Math.round(t * (it.max ?? 0)))}
+              {axisLabel(t, it.max ?? 0)}
             </div>
           ))}
         </div>
@@ -1281,7 +1308,7 @@ export const AdReel: React.FC<VideoSpec> = (spec) => {
   const endAt = spec.ctaFromFrame ?? Math.max(0, durationInFrames - 60);
   const scenes = spec.scenes.filter((s) => s.fromFrame < endAt);
   const intro = scenes[0]?.fromFrame === 0 && scenes[0].kind === "screenshot" ? scenes[0].fromFrame + scenes[0].durationInFrames : 0;
-  const lines = linesOf(words, endAt).filter((l) => l.start >= intro && l.start < endAt);
+  const lines = linesAfter(linesOf(words, endAt), intro).filter((l) => l.start < endAt);
   const sceneAt = (f: number) => scenes.find((s) => f >= s.fromFrame && f < s.fromFrame + s.durationInFrames) ?? scenes[scenes.length - 1];
   const onPaper = scenes.some((s) => PAPER.has(s.kind) && frame >= s.fromFrame && frame < s.fromFrame + s.durationInFrames);
   const hookWords = spec.hook.split(/\s+/).map((t, i) => ({ t, at: 8 + i * 3 }));
