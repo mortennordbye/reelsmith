@@ -18,6 +18,7 @@ from pipeline.models import (
     Caption,
     CueKind,
     DemoClip,
+    Picture,
     ReadmeSection,
     RepoCandidate,
     RepoMeta,
@@ -25,6 +26,7 @@ from pipeline.models import (
     StarPoint,
     VideoScript,
     VideoSpec,
+    VisualCue,
 )
 
 log = logging.getLogger(__name__)
@@ -68,6 +70,15 @@ INTRO_SECONDS = 4.0
 # hold the hero for a third of the video.
 AD_INTRO_MIN_SECONDS = 2.5
 AD_INTRO_MAX_SECONDS = 7.0
+
+# Beats that describe the project, so the project page can stand in for one when
+# the voice says the tool's name. A beat that argues (a comparison, a figure, a
+# command) keeps its device.
+_PAGE_CAN_REPLACE = (CueKind.DEMO, CueKind.HUD, CueKind.GLASS, CueKind.FILES, CueKind.REPO_CARD)
+# How many beats after the opening the page may wait for the name.
+_PAGE_WITHIN = 3
+# A demo cue with less of the clip than this left starts it over.
+_MIN_CLIP_LEFT_SECONDS = 1.5
 
 # No scene should hold longer than this. Nothing enforces it, because a scene's
 # length comes from how long its cue is spoken for and there is no second thing
@@ -263,6 +274,32 @@ def _allocate_frames(
     return out
 
 
+def _page_beat(cues: list[VisualCue], name: str) -> int | None:
+    """Which beat shows the project page when the video opened on the clip.
+
+    The clip says what the tool does and the page says where to get it, so the
+    page belongs where the voice first names the tool. None when the script
+    already asked for the page, or when that beat has something better to show.
+    """
+    if not cues or any(c.kind == CueKind.SCREENSHOT for c in cues):
+        return None
+    if cues[0].kind == CueKind.DEMO:
+        return 0  # the clip is what just played
+    wanted = "".join(_norm_words(name.replace("-", " ").replace("_", " ")))
+    for i, cue in enumerate(cues[:_PAGE_WITHIN]):
+        if wanted and wanted in "".join(_norm_words(cue.spoken_excerpt)):
+            return i if cue.kind in _PAGE_CAN_REPLACE else None
+    return None
+
+
+def _clip_after(demo: DemoClip, seconds: float) -> DemoClip:
+    """The same clip, carried on from where the opening left it."""
+    at = demo.start + seconds
+    return demo.model_copy(
+        update={"start": at if demo.seconds - at >= _MIN_CLIP_LEFT_SECONDS else demo.start}
+    )
+
+
 def build_spec(
     repo: RepoCandidate,
     script: VideoScript,
@@ -278,6 +315,7 @@ def build_spec(
     sections: dict[str, ReadmeSection] | None = None,
     star_series: list[StarPoint] | None = None,
     demo: DemoClip | None = None,
+    picture: Picture | None = None,
 ) -> VideoSpec:
     fps = cfg.fps
     # A short tail so the last word isn't clipped and the outro can breathe.
@@ -328,6 +366,21 @@ def build_spec(
             scenes[0] = scenes[0].model_copy(update={"durationInFrames": intro_frames})
             script = script.model_copy(update={"visual_cues": rest})
             log.info("Ad intro runs %.1fs, under the first beat.", intro_frames / fps)
+
+    # The project's own clip opens the video when it has one, and the page
+    # follows where the voice names the tool. Demo clips were the best device
+    # measured on 2026-12-25 (median 830 views against 238) and the still page
+    # held the seconds that decide. The scene keeps its kind and its image: the
+    # cover, the classic fallback and the hook all read those.
+    if cfg.reel_format == "ad" and scenes and demo:
+        scenes[0] = scenes[0].model_copy(update={"demo": demo})
+        page = _page_beat(script.visual_cues, repo.name)
+        if page is not None:
+            cues = list(script.visual_cues)
+            cues[page] = cues[page].model_copy(update={"kind": CueKind.SCREENSHOT})
+            script = script.model_copy(update={"visual_cues": cues})
+        demo = _clip_after(demo, intro_frames / fps)
+        log.info("Opening on the project's clip; the page is beat %s.", page)
 
     # Prefer real spoken timings; fall back to proportional word-count split if
     # the transcript can't be matched to the script (heavy mis-transcription,
@@ -404,6 +457,8 @@ def build_spec(
             kind, stat_value, stat_label = CueKind.STAT, f"{repo.stars:,}", "GitHub stars"
         if kind == CueKind.DEMO and demo is None:
             kind = CueKind.SCREENSHOT if screenshot_src else CueKind.REPO_CARD
+        if kind == CueKind.SCREEN and picture is None:
+            kind = CueKind.SCREENSHOT if screenshot_src else CueKind.REPO_CARD
         scenes.append(
             Scene(
                 kind=kind,
@@ -423,6 +478,7 @@ def build_spec(
                 section=section,
                 series=(star_series or []) if kind == CueKind.STARS else [],
                 demo=demo if kind == CueKind.DEMO else None,
+                picture=picture if kind == CueKind.SCREEN else None,
             )
         )
 
@@ -488,7 +544,9 @@ def _classic_scene(scene: Scene, screenshot_src: str | None) -> Scene:
     """
     kind = scene.kind
     items = scene.items
-    update: dict = {"items": [], "emphasis": [], "section": None}
+    update: dict = {
+        "items": [], "emphasis": [], "section": None, "demo": None, "picture": None
+    }
     if kind is CueKind.STATEMENT:
         update |= {"kind": CueKind.BULLETS, "bullets": [scene.title or ""], "title": None}
     elif kind is CueKind.POSTER:
@@ -506,7 +564,7 @@ def _classic_scene(scene: Scene, screenshot_src: str | None) -> Scene:
             "code": "\n".join(i.label for i in items),
             "codeLanguage": "text",
         }
-    elif kind in (CueKind.README, CueKind.DEMO):
+    elif kind in (CueKind.README, CueKind.DEMO, CueKind.SCREEN):
         update |= (
             {"kind": CueKind.SCREENSHOT, "imageSrc": screenshot_src}
             if screenshot_src
@@ -528,8 +586,6 @@ def _classic_scene(scene: Scene, screenshot_src: str | None) -> Scene:
             "statLabel": "GitHub stars",
             "series": [],
         }
-    if kind is CueKind.DEMO:
-        update["demo"] = None
     return scene.model_copy(update=update)
 
 

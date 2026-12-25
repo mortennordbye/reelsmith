@@ -79,6 +79,7 @@ from pipeline.models import (
     CueKind,
     DemoClip,
     EpisodeScript,
+    Picture,
     ReadmeSection,
     RepoCandidate,
     StarPoint,
@@ -690,13 +691,16 @@ def _render_one(
 
     # ---- 2. Script ------------------------------------------------------
     script_path = run_dir / "script.json"
+    # Fetched before the script, which is written around whether there is a
+    # clip to open on. Cached, so a resume does not fetch it again.
+    clip, pictures = _product_media(cfg, repo, run_dir)
     if script_path.exists():
         script = VideoScript.model_validate_json(script_path.read_text())
         console.rule("[bold]2/5  Script [dim](cached)")
     else:
         console.rule("[bold]2/5  Writing the script with Claude Code")
         with console.status("Claude is researching and writing..."):
-            script, envelope = write_script(repo, cfg)
+            script, envelope = write_script(repo, cfg, clip=bool(clip), pictures=pictures)
         script_path.write_text(script.model_dump_json(indent=2))
         # Keep the envelope: it carries the web-search count and cost, which is
         # how you audit whether research actually happened.
@@ -810,7 +814,7 @@ def _render_one(
     )
 
     sections = _readme_sections(cfg, repo, script, run_dir, run_key)
-    star_series, demo = _device_data(cfg, repo, script, run_dir, run_key)
+    star_series, demo, picture = _device_data(cfg, repo, script, run_dir, run_key, clip)
 
     audio_src = renderer.stage_asset(audio_path, cfg.video_dir, run_key)
     video_spec: VideoSpec = spec_mod.build_spec(
@@ -821,6 +825,7 @@ def _render_one(
         sections=sections,
         star_series=star_series,
         demo=demo,
+        picture=picture,
         # The ask is audio no visual cue was written for, so the spec needs to
         # know its words to give it a scene of its own.
         spoken_cta=cta_line,
@@ -924,36 +929,63 @@ def _readme_sections(
     return out
 
 
-def _device_data(
-    cfg: Settings, repo: RepoCandidate, script: VideoScript, run_dir: Path, run_key: str
-) -> tuple[list[StarPoint], DemoClip | None]:
-    """The real data behind a stars or demo cue, fetched only when one is asked for.
+def _product_media(
+    cfg: Settings, repo: RepoCandidate, run_dir: Path
+) -> tuple[dict | None, list[dict[str, str]]]:
+    """The README's clip, downloaded, and the names of its still pictures."""
+    if cfg.reel_format != "ad":
+        return None, []
+    from pipeline import extras
 
-    Cached in the run folder like the README blocks. Either may come back empty,
-    and `build_spec` then draws today's star count or the README hero instead.
+    with console.status("Looking for the project's own clip..."):
+        clip = extras.fetch_demo(
+            repo.readme, repo.full_name, run_dir, cfg.video_dir, cfg.github_token
+        )
+    found = extras.pictures(repo.readme, repo.full_name)
+    console.print(f"  [dim]clip: {'found' if clip else 'none'}; pictures: {len(found)}[/]")
+    return clip, found
+
+
+def _device_data(
+    cfg: Settings,
+    repo: RepoCandidate,
+    script: VideoScript,
+    run_dir: Path,
+    run_key: str,
+    clip: dict | None,
+) -> tuple[list[StarPoint], DemoClip | None, Picture | None]:
+    """The real data behind the opening clip and the stars, demo and screen cues.
+
+    Cached in the run folder like the README blocks. Any of them may come back
+    empty, and `build_spec` then draws today's star count or the README hero.
     """
-    kinds = {c.kind for c in script.visual_cues}
-    if cfg.reel_format != "ad" or not kinds & {CueKind.STARS, CueKind.DEMO}:
-        return [], None
+    if cfg.reel_format != "ad":
+        return [], None, None
     from pipeline import extras
 
     series: list[StarPoint] = []
-    if CueKind.STARS in kinds:
+    if any(c.kind == CueKind.STARS for c in script.visual_cues):
         raw = extras.star_series(cfg.star_history_path, repo.full_name, repo.stars, run_dir)
         series = [StarPoint(**p) for p in raw]
     demo = None
-    if CueKind.DEMO in kinds:
-        with console.status("Fetching the README's demo..."):
-            meta = extras.fetch_demo(
-                repo.readme, repo.full_name, run_dir, cfg.video_dir, cfg.github_token
-            )
+    if clip:
+        demo = DemoClip(
+            src=renderer.stage_asset(run_dir / clip["file"], cfg.video_dir, run_key),
+            w=clip["w"], h=clip["h"], seconds=clip["seconds"], start=clip.get("start", 0.0),
+        )
+    picture = None
+    wanted = next((c.picture for c in script.visual_cues if c.kind == CueKind.SCREEN), None)
+    if wanted:
+        meta = extras.fetch_picture(
+            repo.readme, repo.full_name, wanted, run_dir, cfg.video_dir, cfg.github_token
+        )
         if meta:
             src = renderer.stage_asset(run_dir / meta["file"], cfg.video_dir, run_key)
-            demo = DemoClip(src=src, w=meta["w"], h=meta["h"], seconds=meta["seconds"])
+            picture = Picture(src=src, w=meta["w"], h=meta["h"])
     console.print(
-        f"  [dim]star curve: {len(series)} points; demo: {'found' if demo else 'none'}[/]"
+        f"  [dim]star curve: {len(series)} points; picture: {'found' if picture else 'none'}[/]"
     )
-    return series, demo
+    return series, demo, picture
 
 
 def _run_batch(

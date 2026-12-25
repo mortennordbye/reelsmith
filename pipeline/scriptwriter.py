@@ -187,8 +187,44 @@ both.
 """
 
 
+def _media_block(clip: bool, pictures: list[dict[str, str]]) -> str:
+    """What the pipeline can show of this project, so the script asks for it.
+
+    The script used to ask for a demo blind: 109 of 334 READMEs held one and
+    27 of 220 videos showed it.
+    """
+    if clip:
+        lines = [
+            "**The project's own clip was found, and it opens the video under the hook.**",
+            "Give the beat that first says the project's name a `screenshot` cue. It shows",
+            "the project page, so the viewer sees what the tool does and then where to get",
+            "it. Say the name in the second or third beat. The beat right after the opening",
+            "is never a `demo`. One later `demo` cue carries the clip on, for the sentence",
+            "that says how it is used.",
+        ]
+    else:
+        lines = ["The README has no clip that can be shown, so do not use a `demo` cue."]
+    if pictures:
+        lines += [
+            "",
+            "These are the README's own pictures. When one shows the product, use a `screen`",
+            "cue with its exact file name in `picture`. You know only the name and the text",
+            "beside it, so do not describe what else is in it.",
+            "",
+            *(f"- {p['name']}" + (f" ({p['alt']})" if p["alt"] else "") for p in pictures),
+        ]
+    else:
+        lines += ["", "The README has no pictures for a `screen` cue, so do not use one."]
+    return "\n## What can be shown\n" + "\n".join(lines) + "\n"
+
+
 def _build_prompt(
-    repo: RepoCandidate, cfg: Settings, past: list[PastPost] | None = None
+    repo: RepoCandidate,
+    cfg: Settings,
+    past: list[PastPost] | None = None,
+    *,
+    clip: bool = False,
+    pictures: list[dict[str, str]] | None = None,
 ) -> str:
     facts = [
         f"Repository: {repo.full_name}",
@@ -223,7 +259,7 @@ this trending repository.
 
 ## README (may be truncated)
 {repo.readme or '(no README available)'}
-
+{_media_block(clip, pictures or []) if cfg.reel_format == "ad" else ""}
 ## What to produce
 
 hook
@@ -489,11 +525,11 @@ _AD_CUES = """visual_cues
     order they must reconstruct the whole script, because screen time comes
     from them. Keep each to one or two sentences, about 15 words.
 
-    The video opens on the project's own README hero under the hook. The
-    pipeline adds that, and the FIRST cue plays under it: its device is never
-    drawn, so make it a repo_card whose spoken_excerpt is the opening line of
-    the script, and keep that line short. After it, every beat is one of
-    these devices. Together they are meant to look like a considered product
+    The video opens under the hook, on the project's own clip when it has one
+    and on its README hero when it has not. The pipeline adds that, and the
+    FIRST cue plays under it: its device is never drawn, so make it a
+    repo_card whose spoken_excerpt is the opening line of the script, and keep
+    that line short. After it, every beat is one of these devices. Together they are meant to look like a considered product
     film about this repository rather than a slide deck, so for each beat pick
     the device that SHOWS what its sentence says:
 
@@ -519,6 +555,7 @@ _AD_CUES = """visual_cues
                  under it ("Model", "none").
       files      items = 2 to 4 of {label, note}: a path or file name, and what
                  is in it. Dropped in as index cards. For what the tool writes.
+                 It does poorly here, so only when no other device fits.
       readme     readme_text = a short phrase copied exactly from the README's
                  text: one list item, one line of a code block, or a sentence.
                  The pipeline captures the block that holds it and lights its
@@ -529,7 +566,8 @@ _AD_CUES = """visual_cues
       diff       code = 2 to 8 lines, each starting with "-" (removed), "+"
                  (added) or a space (unchanged), at most 44 characters. For
                  "today you write this, with the tool you write that". Show
-                 only an API or config the README documents.
+                 only an API or config the README documents. It does poorly
+                 here, so only when no other device fits.
       meter      items = exactly 1 of {label, note, value, max}: one real ratio
                  on a rail, value read against max in the same unit ("8.5
                  percent of the tokens", "175 of 1000 MB"). For one claim
@@ -540,8 +578,13 @@ _AD_CUES = """visual_cues
                  now. At most once.
       demo       no fields. The README's own demo GIF or video, playing in a
                  window. For the sentence that says what it looks like in use.
-                 The pipeline finds it; with no demo the README hero shows.
+                 "What can be shown" says whether there is one. At most once.
+      screen     picture = the file name of one of the README's own pictures,
+                 from the list in "What can be shown", set large. For the
+                 sentence that says what the viewer will have on their screen.
                  At most once.
+      screenshot no fields. The project page as GitHub shows it. For the beat
+                 that names the project, when the video opened on its clip.
       hud        items = 2 to 4 of {label, note}: short readouts ("Runtime",
                  "single binary") in a bracketed frame over the README hero.
                  For the facts that describe the project at a glance.
@@ -553,7 +596,7 @@ _AD_CUES = """visual_cues
     in the same style, but prefer the devices above.
 
     Use at least three different devices, never the same device twice in a
-    row, and at least one of command, readme, files, diff or demo, so a
+    row, and at least one of command, readme, demo or screen, so a
     developer sees the real interface. Prefer a device that shows a real number
     (bars, compare, meter, stars) wherever the research found one.
 
@@ -598,7 +641,7 @@ def prompt_source() -> str:
     """
     parts = [SYSTEM_PROMPT]
     parts.append(_AD_CUES)
-    for fn in (_results_block, _build_prompt, _classic_cues):
+    for fn in (_results_block, _media_block, _build_prompt, _classic_cues):
         try:
             parts.append(inspect.getsource(fn))
         except (OSError, TypeError):
@@ -673,7 +716,13 @@ def web_search_count(envelope: dict[str, Any]) -> int:
     )
 
 
-def write_script(repo: RepoCandidate, cfg: Settings) -> tuple[VideoScript, dict[str, Any]]:
+def write_script(
+    repo: RepoCandidate,
+    cfg: Settings,
+    *,
+    clip: bool = False,
+    pictures: list[dict[str, str]] | None = None,
+) -> tuple[VideoScript, dict[str, Any]]:
     """Generate the script. Returns (script, raw_envelope) so callers can
     persist the envelope for auditing -- it carries the web-search count and
     cost, which is how you verify research actually happened."""
@@ -687,7 +736,7 @@ def write_script(repo: RepoCandidate, cfg: Settings) -> tuple[VideoScript, dict[
             "Carrying %d past results into the prompt, %d to %d views",
             len(past), past[0].views, past[-1].views,
         )
-    prompt = _build_prompt(repo, cfg, past)
+    prompt = _build_prompt(repo, cfg, past, clip=clip, pictures=pictures)
 
     # The constraints the model most often trips on -- hook length, and the ban
     # on colons and dashes -- are pydantic validators, which JSON Schema cannot
@@ -720,7 +769,7 @@ def write_script(repo: RepoCandidate, cfg: Settings) -> tuple[VideoScript, dict[
                 "; ".join(e["msg"] for e in exc.errors()),
             )
             prompt = (
-                f"{_build_prompt(repo, cfg, past)}\n\n"
+                f"{_build_prompt(repo, cfg, past, clip=clip, pictures=pictures)}\n\n"
                 f"## Your previous answer was rejected\n\n"
                 f"{json.dumps(payload, indent=2)}\n\n"
                 f"It failed validation:\n\n"

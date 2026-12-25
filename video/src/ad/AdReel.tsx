@@ -77,7 +77,7 @@ const saysTitle = (scene: Scene, line: { words: { t: string }[] }) => {
   return shared >= Math.ceil(title.size * 0.6) && spoken.length <= title.size + 3;
 };
 /** Scenes whose device sits high, so the caption goes to the bottom band. */
-const CAPTION_BOTTOM = new Set(["verdict", "command", "terminal", "readme", "screenshot", "demo"]);
+const CAPTION_BOTTOM = new Set(["verdict", "command", "terminal", "readme", "screenshot", "demo", "screen"]);
 
 const ease = Easing.bezier(0.16, 1, 0.3, 1);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
@@ -406,11 +406,28 @@ type SceneProps = { scene: Scene; words: Word[]; spec: VideoSpec; hero: string |
 /** When the voice says an item's label in this scene, or a stagger if it never does. */
 const cueAt = (words: Word[], scene: Scene, text: string, i: number, base = 8, step = 14) => saidIn(words, scene, text) ?? base + i * step;
 
+const RepoAddress: React.FC<{ url: string }> = ({ url }) => {
+  const frame = useCurrentFrame();
+  return (
+    <AbsoluteFill style={{ justifyContent: "flex-end", padding: "0 80px 150px", opacity: tween(frame, 14, 14) }}>
+      <span style={{ fontFamily: font.mono, fontSize: 30, color: c.inkDim }}>{url.replace(/^https?:\/\//, "")}</span>
+    </AbsoluteFill>
+  );
+};
+
 /** The maintainer's own README hero, lifted off the page, the repo's address under it. */
 const HeroScene: React.FC<SceneProps> = ({ scene, spec, hero }) => {
   const frame = useCurrentFrame();
   const src = scene.imageSrc ?? hero;
   const push = interpolate(frame, [0, scene.durationInFrames], [1, 1.05], { easing: Easing.out(Easing.quad) });
+  // The opening, when the project has a clip: the tool at work comes before its page.
+  if (scene.demo)
+    return (
+      <AbsoluteFill>
+        <Clip demo={scene.demo} name={spec.repo.fullName} opening />
+        <RepoAddress url={spec.repo.url} />
+      </AbsoluteFill>
+    );
   if (!src) return <StatementScene scene={{ ...scene, title: spec.repo.name }} words={[]} spec={spec} hero={hero} />;
   return (
     <AbsoluteFill>
@@ -435,9 +452,7 @@ const HeroScene: React.FC<SceneProps> = ({ scene, spec, hero }) => {
           <Sheen at={16} radius={22} />
         </div>
       </Tilt>
-      <AbsoluteFill style={{ justifyContent: "flex-end", padding: "0 80px 150px", opacity: tween(frame, 14, 14) }}>
-        <span style={{ fontFamily: font.mono, fontSize: 30, color: c.inkDim }}>{spec.repo.url.replace(/^https?:\/\//, "")}</span>
-      </AbsoluteFill>
+      <RepoAddress url={spec.repo.url} />
     </AbsoluteFill>
   );
 };
@@ -1077,45 +1092,89 @@ const StarsScene: React.FC<SceneProps> = (props) => {
   );
 };
 
-/** The README's own demo, playing in a window, looped if it is shorter than the beat. */
+/** The largest a clip or picture may be and still end above the words under it. */
+const WINDOW = {
+  // The hook can run to four lines of 90px, so the opening gets less height.
+  opening: { w: 1000, h: 660 },
+  // Above four lines of caption. A portrait phone clip at 1060 ran down behind them.
+  beat: { w: 920, h: 820 },
+};
+
+/** A window with the repo's name on its bar, sized to what it holds. */
+const ProductWindow: React.FC<{
+  w: number;
+  h: number;
+  label: string;
+  name: string;
+  opening?: boolean;
+  children: (w: number, h: number) => React.ReactNode;
+}> = ({ w: srcW, h: srcH, label, name, opening, children }) => {
+  const frame = useCurrentFrame();
+  const box = opening ? WINDOW.opening : WINDOW.beat;
+  const w = Math.min(box.w, (box.h * srcW) / srcH);
+  const h = (w * srcH) / srcW;
+  // The opening is there on frame 0. A fade would spend the second that decides.
+  const appear = opening ? 1 : tween(frame, 0, 18);
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: (1080 - w) / 2,
+        top: 300,
+        width: w,
+        borderRadius: 14,
+        overflow: "hidden",
+        background: "#0d1117",
+        outline: `1px solid ${hair}`,
+        boxShadow: "0 40px 100px rgba(0,0,0,0.6)",
+        opacity: appear,
+        transform: `translateY(${(1 - appear) * 40}px)`,
+      }}
+    >
+      <div style={{ height: 56, display: "flex", alignItems: "center", gap: 14, padding: "0 24px", borderBottom: `1px solid ${hair}`, fontFamily: font.mono, fontSize: 22, color: c.inkDim }}>
+        <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name}</span>
+        <span style={{ color: c.inkFaint }}>{label}</span>
+      </div>
+      <div style={{ position: "relative", width: w, height: h }}>{children(w, h)}</div>
+    </div>
+  );
+};
+
+/** The README's own demo in a window, from `start`, looped if it is shorter than the beat. */
+const Clip: React.FC<{ demo: NonNullable<Scene["demo"]>; name: string; opening?: boolean }> = ({ demo: d, name, opening }) => {
+  const { fps } = useVideoConfig();
+  const from = Math.round(d.start * fps);
+  return (
+    <ProductWindow w={d.w} h={d.h} label="demo" name={name} opening={opening}>
+      {(w, h) => (
+        <Loop durationInFrames={Math.max(1, Math.floor(d.seconds * fps) - from)}>
+          <OffthreadVideo src={staticFile(d.src)} trimBefore={from} muted style={{ width: w, height: h, display: "block" }} />
+        </Loop>
+      )}
+    </ProductWindow>
+  );
+};
+
 const DemoScene: React.FC<SceneProps> = (props) => {
   const { scene, spec } = props;
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const d = scene.demo;
-  if (!d) return <HeroScene {...props} />;
-  // A portrait phone clip at 1060 ran down behind the caption. This ends above four lines of it.
-  const maxH = 820;
-  const w = Math.min(920, (maxH * d.w) / d.h);
-  const h = (w * d.h) / d.w;
-  const appear = tween(frame, 0, 18);
+  if (!scene.demo) return <HeroScene {...props} />;
   return (
     <AbsoluteFill>
-      <div
-        style={{
-          position: "absolute",
-          left: (1080 - w) / 2,
-          top: 300,
-          width: w,
-          borderRadius: 14,
-          overflow: "hidden",
-          background: "#0d1117",
-          outline: `1px solid ${hair}`,
-          boxShadow: "0 40px 100px rgba(0,0,0,0.6)",
-          opacity: appear,
-          transform: `translateY(${(1 - appear) * 40}px)`,
-        }}
-      >
-        <div style={{ height: 56, display: "flex", alignItems: "center", gap: 14, padding: "0 24px", borderBottom: `1px solid ${hair}`, fontFamily: font.mono, fontSize: 22, color: c.inkDim }}>
-          <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{spec.repo.fullName}</span>
-          <span style={{ color: c.inkFaint }}>demo</span>
-        </div>
-        <div style={{ position: "relative", width: w, height: h }}>
-          <Loop durationInFrames={Math.max(1, Math.round(d.seconds * fps))}>
-            <OffthreadVideo src={staticFile(d.src)} muted style={{ width: w, height: h, display: "block" }} />
-          </Loop>
-        </div>
-      </div>
+      <Clip demo={scene.demo} name={spec.repo.fullName} />
+    </AbsoluteFill>
+  );
+};
+
+/** One of the README's own pictures of the product, as large as the band allows. */
+const ScreenScene: React.FC<SceneProps> = (props) => {
+  const { scene, spec } = props;
+  const p = scene.picture;
+  if (!p) return <HeroScene {...props} />;
+  return (
+    <AbsoluteFill>
+      <ProductWindow w={p.w} h={p.h} label="screenshot" name={spec.repo.fullName}>
+        {(w, h) => <Img src={staticFile(p.src)} style={{ width: w, height: h, display: "block" }} />}
+      </ProductWindow>
     </AbsoluteFill>
   );
 };
@@ -1251,6 +1310,7 @@ const SCENES: Record<string, React.FC<SceneProps>> = {
   meter: MeterScene,
   stars: StarsScene,
   demo: DemoScene,
+  screen: ScreenScene,
   hud: HudScene,
   glass: GlassScene,
 };

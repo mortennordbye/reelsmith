@@ -1,4 +1,4 @@
-"""The data the `stars` and `demo` devices draw, fetched by the pipeline.
+"""The data the `stars`, `demo` and `screen` devices draw, fetched by the pipeline.
 
 Neither comes from the model, which is the point of both. A star curve the
 scriptwriter wrote would be an invented number on a chart, and a demo it
@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shutil
+import statistics
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -29,21 +30,39 @@ log = logging.getLogger(__name__)
 # The largest download worth converting. A README GIF past this is usually a
 # screen recording of minutes, and the frame only holds a few seconds of it.
 MAX_DEMO_BYTES = 40 * 1024 * 1024
-# How much of the demo is kept. A scene is four to six seconds; this leaves the
-# loop room without staging a file the render has to seek through.
-DEMO_SECONDS = 8
+# How much of the demo is kept. It opens the video for about four seconds and a
+# demo cue later carries on from there, so this holds both without staging a
+# file the render has to seek through.
+DEMO_SECONDS = 12
 # Narrower than this is an icon or a badge, not a demo.
 MIN_DEMO_WIDTH = 400
 
 # A markdown image, an HTML img or video, or a bare user-attachments link,
 # which is how GitHub embeds an uploaded video in a README.
 _MEDIA = re.compile(
-    r"""(?:!\[[^\]]*\]\(\s*<?(?P<md>[^)\s>]+)"""
-    r"""|<(?P<tag>img|video|source)\b[^>]*?\bsrc\s*=\s*["'](?P<html>[^"']+)["']"""
+    r"""(?:!\[(?P<alt>[^\]]*)\]\(\s*<?(?P<md>[^)\s>]+)"""
+    r"""|<(?P<tag>img|video|source)\b[^>]*?\bsrc\s*=\s*["'](?P<html>[^"']+)["'](?P<rest>[^>]*)"""
     r"""|(?P<bare>https://github\.com/user-attachments/assets/[0-9a-f-]{36}))""",
     re.IGNORECASE,
 )
 _MOTION = re.compile(r"\.(gif|mp4|webm|mov)(\?|#|$)", re.IGNORECASE)
+_WEBP = re.compile(r"\.webp(\?|#|$)", re.IGNORECASE)
+# What a README shows that is not the product. The clip opens the video, so a
+# spinning logo here would be the first thing a viewer sees.
+_DECOR_HOST = re.compile(
+    r"shields\.io|badge|trendshift\.io|star-history|contrib\.rocks|opencollective\.com"
+    r"|buymeacoffee|ko-fi\.com|producthunt\.com|hellogithub|komarev|readme-typing",
+    re.IGNORECASE,
+)
+_DECOR_NAME = re.compile(
+    r"(?<![a-z])(logos?|icons?|favicon|badges?|banners?|avatars?|sponsors?|wordmark|divider"
+    r"|qr ?code|wechat|alipay|donate|star ?history)(?![a-z])",
+    re.IGNORECASE,
+)
+# How many pictures the script is offered. A gallery README has forty.
+MAX_PICTURES = 8
+# Smaller than this is a thumbnail, and scaled up it is mush.
+MIN_PICTURE_WIDTH, MIN_PICTURE_HEIGHT = 600, 300
 
 
 def star_series(history_path: Path, full_name: str, stars: int, run_dir: Path) -> list[dict]:
@@ -71,27 +90,68 @@ def star_series(history_path: Path, full_name: str, stars: int, run_dir: Path) -
     return series
 
 
-def demo_url(readme: str, full_name: str) -> str | None:
-    """The first moving image in the README, as an absolute URL, or None."""
+def _absolute(url: str, full_name: str) -> str:
+    """A README link as the address of the file itself."""
+    if url.startswith("//"):
+        url = "https:" + url
+    elif not url.startswith("http"):
+        # Whole "./", "../" and "/" steps only: the dot of ".github/" is part of the name.
+        path = re.sub(r"^(?:\.{0,2}/)+", "", url)
+        url = f"https://raw.githubusercontent.com/{full_name}/HEAD/{path}"
+    # A blob link is the HTML page about the file; raw is the file.
+    return re.sub(r"https://github\.com/([^/]+/[^/]+)/blob/", r"https://github.com/\1/raw/", url)
+
+
+def _decor(url: str, alt: str = "") -> bool:
+    """A badge, a logo or a chart: a picture of nothing the tool does."""
+    name = url.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
+    return bool(_DECOR_HOST.search(url) or _DECOR_NAME.search(name) or _DECOR_NAME.search(alt))
+
+
+def demo_urls(readme: str, full_name: str) -> list[str]:
+    """The README's moving images as absolute URLs, the ones to try first first.
+
+    A `.webp` is a still picture or a clip and only its bytes say which, so
+    those come after everything whose name already says it moves. PixelPerch
+    and Filee both had one, and both went out without it on 2026-12-25.
+    """
+    sure: list[str] = []
+    maybe: list[str] = []
     for m in _MEDIA.finditer(readme or ""):
         url = m.group("md") or m.group("html") or m.group("bare")
-        if not url:
+        if not url or _decor(url, m.group("alt") or ""):
             continue
         # A video tag is a demo whatever its URL ends in: an uploaded video is a
         # user-attachments link with no extension at all.
         tag = (m.group("tag") or "").lower()
-        if not (m.group("bare") or tag in ("video", "source") or _MOTION.search(url)):
+        if m.group("bare") or tag in ("video", "source") or _MOTION.search(url):
+            sure.append(_absolute(url, full_name))
+        elif _WEBP.search(url):
+            maybe.append(_absolute(url, full_name))
+    return list(dict.fromkeys(sure))[:2] + list(dict.fromkeys(maybe))[:3]
+
+
+def pictures(readme: str, full_name: str) -> list[dict[str, str]]:
+    """The README's still pictures that may show the product, for a screen cue.
+
+    `name` is what the script picks one by, and the pipeline fetches that one
+    only. Whether it is large enough to show is known after the download.
+    """
+    found: dict[str, dict[str, str]] = {}
+    for m in _MEDIA.finditer(readme or ""):
+        tag = (m.group("tag") or "").lower()
+        url = m.group("md") or m.group("html")
+        if not url or tag in ("video", "source") or _MOTION.search(url):
             continue
-        if url.startswith("//"):
-            url = "https:" + url
-        elif not url.startswith("http"):
-            # Whole "./", "../" and "/" steps only: the dot of ".github/" is part of the name.
-            path = re.sub(r"^(?:\.{0,2}/)+", "", url)
-            url = f"https://raw.githubusercontent.com/{full_name}/HEAD/{path}"
-        # A blob link is the HTML page about the file; raw is the file.
-        url = re.sub(r"https://github\.com/([^/]+/[^/]+)/blob/", r"https://github.com/\1/raw/", url)
-        return url
-    return None
+        alt = " ".join((m.group("alt") or "").split())
+        if not alt and tag == "img":
+            hit = re.search(r"""\balt\s*=\s*["']([^"']*)["']""", m.group(0) + m.group("rest"))
+            alt = " ".join(hit.group(1).split()) if hit else ""
+        if _decor(url, alt) or re.search(r"\.svg(\?|#|$)", url, re.IGNORECASE):
+            continue
+        name = url.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
+        found.setdefault(name, {"name": name, "alt": alt[:80], "url": _absolute(url, full_name)})
+    return list(found.values())[:MAX_PICTURES]
 
 
 def _ffmpeg(video_dir: Path) -> tuple[str, str, dict[str, str] | None] | None:
@@ -159,37 +219,148 @@ def fetch_demo(
     return meta
 
 
+def _download(url: str, raw: Path) -> bool:
+    """Stream one file to disk. False when it is over the size worth having."""
+    with httpx.stream("GET", url, follow_redirects=True, timeout=60) as resp:
+        resp.raise_for_status()
+        size = 0
+        with raw.open("wb") as f:
+            for chunk in resp.iter_bytes():
+                size += len(chunk)
+                if size > MAX_DEMO_BYTES:
+                    log.info("%s is over %d MB", url, MAX_DEMO_BYTES >> 20)
+                    return False
+                f.write(chunk)
+    return True
+
+
+def is_webp(head: bytes) -> bool:
+    return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+
+
+def is_animated_webp(head: bytes) -> bool:
+    """The animation flag of the extended header, which every moving WebP has."""
+    return is_webp(head) and head[12:16] == b"VP8X" and len(head) > 20 and bool(head[20] & 0x02)
+
+
+_ENCODE = [
+    "-an", "-vf", "scale='trunc(min(1080,iw)/2)*2':-2", "-r", "30", "-c:v", "libx264",
+    "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart",
+]
+
+
+def _webp_to_mp4(raw: Path, out: Path, ffmpeg: str, env: dict[str, str] | None) -> None:
+    """ffmpeg cannot read an animated WebP, so Pillow reads it and ffmpeg encodes."""
+    from PIL import Image
+
+    fps = 30
+    with Image.open(raw) as im:
+        cmd = [
+            ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{im.width}x{im.height}", "-r", str(fps), "-i", "-", *_ENCODE, str(out),
+        ]
+        with subprocess.Popen(  # noqa: S603 - argv list, no shell
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=env,
+        ) as proc:
+            assert proc.stdin is not None
+            written, until = 0, 0.0
+            try:
+                for n in range(im.n_frames):
+                    im.seek(n)
+                    frame = im.convert("RGBA")
+                    ground = Image.new("RGBA", frame.size, (13, 17, 23, 255))
+                    data = Image.alpha_composite(ground, frame).convert("RGB").tobytes()
+                    # Browsers hold a frame with no duration for a tenth of a second.
+                    until += (im.info.get("duration") or 100) / 1000
+                    while written < min(until, DEMO_SECONDS) * fps:
+                        proc.stdin.write(data)
+                        written += 1
+                    if until >= DEMO_SECONDS:
+                        break
+            finally:
+                proc.stdin.close()
+        if proc.returncode:
+            raise RuntimeError(f"ffmpeg exited {proc.returncode} on an animated WebP")
+
+
+def _first_full_frame(
+    clip: Path, seconds: float, ffmpeg: str, env: dict[str, str] | None
+) -> float:
+    """Where the clip stops being a blank page or a title on one.
+
+    It opens the video, and many start on a white frame that fades in, which
+    would put nothing on screen in the one second that decides. A quarter of a
+    second at a time, the first frame with a fair share of the detail of the
+    fullest one. Zero when it cannot be measured.
+    """
+    w, h, rate, look = 32, 18, 4, min(5.0, seconds - 4)
+    if look <= 0:
+        return 0.0
+    try:
+        raw = subprocess.run(  # noqa: S603 - argv list, no shell
+            [
+                ffmpeg, "-loglevel", "error", "-i", str(clip), "-t", str(look), "-r", str(rate),
+                "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "-",
+            ],
+            check=True, capture_output=True, timeout=60, env=env,
+        ).stdout
+    except Exception as exc:  # noqa: BLE001 - it then starts at the start
+        log.info("Could not look for a blank opening in %s: %s", clip, exc)
+        return 0.0
+    size = w * h
+    detail = [
+        statistics.pstdev(raw[i : i + size]) for i in range(0, len(raw) - size + 1, size)
+    ]
+    if not detail:
+        return 0.0
+    enough = 0.35 * max(detail)
+    return next(i for i, d in enumerate(detail) if d >= enough) / rate
+
+
 def _fetch_demo(
     readme: str, full_name: str, run_dir: Path, video_dir: Path, out: Path, token: str
 ) -> dict | None:
-    url = demo_url(readme, full_name)
-    if url:
-        url = signed_attachment(url, full_name, token)
+    urls = demo_urls(readme, full_name)
     tools = _ffmpeg(video_dir)
-    if not url or not tools:
-        log.info("No demo for %s (%s)", full_name, "none in README" if not url else "no ffmpeg")
+    if not urls or not tools:
+        log.info("No demo for %s (%s)", full_name, "none in README" if not urls else "no ffmpeg")
         return None
+    for url in urls:
+        signed = signed_attachment(url, full_name, token)
+        meta = _convert_demo(signed, full_name, run_dir, out, tools)
+        if meta:
+            return meta
+        out.unlink(missing_ok=True)
+    return None
+
+
+def _convert_demo(
+    url: str,
+    full_name: str,
+    run_dir: Path,
+    out: Path,
+    tools: tuple[str, str, dict[str, str] | None],
+) -> dict | None:
     ffmpeg, ffprobe, env = tools
     raw = run_dir / "demo-source"
     try:
-        with httpx.stream("GET", url, follow_redirects=True, timeout=60) as resp:
-            resp.raise_for_status()
-            size = 0
-            with raw.open("wb") as f:
-                for chunk in resp.iter_bytes():
-                    size += len(chunk)
-                    if size > MAX_DEMO_BYTES:
-                        log.info("Demo for %s is over %d MB", full_name, MAX_DEMO_BYTES >> 20)
-                        return None
-                    f.write(chunk)
-        subprocess.run(  # noqa: S603 - argv list, no shell
-            [
-                ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-t", str(DEMO_SECONDS),
-                "-an", "-vf", "scale='min(1080,iw)':-2", "-r", "30", "-c:v", "libx264",
-                "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", str(out),
-            ],
-            check=True, capture_output=True, timeout=180, env=env,
-        )
+        if not _download(url, raw):
+            return None
+        with raw.open("rb") as f:
+            head = f.read(32)
+        if is_animated_webp(head):
+            _webp_to_mp4(raw, out, ffmpeg, env)
+        elif is_webp(head):
+            return None  # a still picture
+        else:
+            subprocess.run(  # noqa: S603 - argv list, no shell
+                [
+                    ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-t", str(DEMO_SECONDS),
+                    *_ENCODE, str(out),
+                ],
+                check=True, capture_output=True, timeout=180, env=env,
+            )
         probe = json.loads(
             subprocess.run(  # noqa: S603 - argv list, no shell
                 [
@@ -199,17 +370,80 @@ def _fetch_demo(
                 check=True, capture_output=True, text=True, timeout=30, env=env,
             ).stdout
         )
+        w, h = probe["streams"][0]["width"], probe["streams"][0]["height"]
+        seconds = float(probe["format"]["duration"])
     except Exception as exc:  # noqa: BLE001 - a demo is optional
         log.warning("Demo for %s could not be fetched or converted: %s", full_name, exc)
+        return None
+    finally:
+        raw.unlink(missing_ok=True)
+    if w < MIN_DEMO_WIDTH or seconds < 1:
+        log.info("Demo for %s is %dx%d, %.1fs; too small to show", full_name, w, h, seconds)
+        return None
+    start = _first_full_frame(out, seconds, ffmpeg, env)
+    log.info("Demo for %s: %dx%d, %.1fs from %.2fs, %s", full_name, w, h, seconds, start, url)
+    return {"file": out.name, "w": w, "h": h, "seconds": round(seconds, 2), "start": start}
+
+
+def fetch_picture(
+    readme: str, full_name: str, name: str, run_dir: Path, video_dir: Path, token: str = ""
+) -> dict | None:
+    """One README picture by name, as a png beside the run. None shows the hero.
+
+    Cached as `screen.png` with `screen.json`. A name the README does not hold
+    is None: the script picks from a list, and an invented name gets nothing.
+    """
+    meta_path, out = run_dir / "screen.json", run_dir / "screen.png"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text())
+            if meta.get("name") == name:
+                return meta if meta.get("file") and out.exists() else None
+        except (ValueError, AttributeError):
+            pass
+    meta = _fetch_picture(readme, full_name, name, run_dir, video_dir, out, token)
+    meta_path.write_text(json.dumps({"name": name, **(meta or {})}))
+    return meta
+
+
+def _fetch_picture(
+    readme: str, full_name: str, name: str, run_dir: Path, video_dir: Path, out: Path, token: str
+) -> dict | None:
+    hit = next((p for p in pictures(readme, full_name) if p["name"] == name), None)
+    tools = _ffmpeg(video_dir)
+    if not hit or not tools:
+        log.info("No picture %r for %s", name, full_name)
+        return None
+    ffmpeg, ffprobe, env = tools
+    raw = run_dir / "screen-source"
+    try:
+        if not _download(signed_attachment(hit["url"], full_name, token), raw):
+            return None
+        subprocess.run(  # noqa: S603 - argv list, no shell
+            [
+                ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-frames:v", "1",
+                "-vf", "scale='min(1840,iw)':-1", str(out),
+            ],
+            check=True, capture_output=True, timeout=60, env=env,
+        )
+        probe = json.loads(
+            subprocess.run(  # noqa: S603 - argv list, no shell
+                [
+                    ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "stream=width,height", "-of", "json", str(out),
+                ],
+                check=True, capture_output=True, text=True, timeout=30, env=env,
+            ).stdout
+        )
+        w, h = probe["streams"][0]["width"], probe["streams"][0]["height"]
+    except Exception as exc:  # noqa: BLE001 - a picture is optional
+        log.warning("Picture %s of %s could not be fetched: %s", name, full_name, exc)
         out.unlink(missing_ok=True)
         return None
     finally:
         raw.unlink(missing_ok=True)
-    w, h = probe["streams"][0]["width"], probe["streams"][0]["height"]
-    seconds = float(probe["format"]["duration"])
-    if w < MIN_DEMO_WIDTH or seconds < 1:
-        log.info("Demo for %s is %dx%d, %.1fs; too small to show", full_name, w, h, seconds)
+    if w < MIN_PICTURE_WIDTH or h < MIN_PICTURE_HEIGHT:
+        log.info("Picture %s is %dx%d; too small to show", name, w, h)
         out.unlink(missing_ok=True)
         return None
-    log.info("Demo for %s: %dx%d, %.1fs from %s", full_name, w, h, seconds, url)
-    return {"file": out.name, "w": w, "h": h, "seconds": round(seconds, 2)}
+    return {"name": name, "file": out.name, "w": w, "h": h}
