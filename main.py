@@ -376,6 +376,15 @@ def run(
         return
 
     if unmark:
+        # A person is named by the key the enqueue printed, `person:Q5686`, and
+        # lives on the gateway only.
+        if unmark.startswith("person:"):
+            cleared = gateway.forget_covered(cfg, unmark)
+            console.print(
+                f"[bold green]Cooldown cleared:[/] {unmark}" if cleared
+                else f"[red]The gateway did not clear {unmark}.[/]"
+            )
+            return
         was = scraper.unmark_featured(cfg, unmark)
         # The gateway holds three separate reasons to skip a repo: a commitment
         # in its cooldown table, one derived from the queue, and a render. A
@@ -385,6 +394,12 @@ def run(
         # cancelled, which is the rule it always had.
         gateway.forget_covered(cfg, f"repo:{unmark}")
         forgotten = gateway.forget_rendered(unmark, cfg)
+        # A renamed repo is blocked by its id, so every name it had has to go.
+        for name in scraper.other_names(cfg, unmark):
+            scraper.unmark_featured(cfg, name)
+            gateway.forget_covered(cfg, f"repo:{name}")
+            gateway.forget_rendered(name, cfg)
+            console.print(f"[dim]Also cleared its other name, {name}[/]")
         if was:
             console.print(f"[bold green]Cooldown cleared:[/] {unmark} [dim](was set {was})[/]")
         elif forgotten:
@@ -2588,7 +2603,8 @@ def _enqueue_run(
         subject = SubjectCandidate.model_validate_json((run_dir / "subject.json").read_text())
         if gateway.record_covered(cfg, subject.key, source="episode"):
             console.print(
-                f"[dim]{subject.name} is on cooldown for {cfg.subject_cooldown_days} days.[/]"
+                f"[dim]{subject.name} is on cooldown for {cfg.subject_cooldown_days} days. "
+                f"Cancelling the post means running --unmark {subject.key}.[/]"
             )
         else:
             console.print(

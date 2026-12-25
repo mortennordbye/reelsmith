@@ -34,7 +34,7 @@ from config import Settings
 from pipeline import claude as claude_cli
 from pipeline import results
 from pipeline.models import RepoCandidate, VideoScript
-from pipeline.results import PastPost
+from pipeline.results import PROMPT_BEST, PastPost
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +141,8 @@ def _results_block(past: list[PastPost]) -> str:
     if not past:
         return ""
     lines = "\n".join(f"  {p.line}" for p in past)
-    best = min(p.skip_rate for p in past)
+    # The top of the list only, because the bottom is there as the bad example.
+    best = min(p.skip_rate for p in past[:PROMPT_BEST])
     # Whether the top of the list is worth learning from is a fact about the
     # numbers, so it is derived rather than written down. The prose used to say
     # "read the whole list as underperforming", which was true when every hook
@@ -159,26 +160,25 @@ def _results_block(past: list[PastPost]) -> str:
     return f"""
 ## What this account's own videos did
 
-Each line is a hook that ran on this account, followed by three numbers: the
-share of viewers who scrolled past inside the first three seconds (lower is
-better), the average time watched, and how many viewers per thousand saved it.
+Each line is one video: its views, the share of viewers who scrolled past inside
+the first three seconds (lower is better), the average time watched, how many
+viewers per thousand saved it, how many per thousand sent it to somebody, and
+its hook. The furthest travelled come first and the ones that went nowhere last.
 
 {lines}
 
 Educational videos in this format average 30 to 40 percent skip. {verdict}
 
-**Read all three, and do not optimise the first one alone.** Measured over this
-account's 91 settled posts, the skip rate is the weakest predictor of how far a
-post travelled; average watch time is the strongest, and saves per thousand
-separate the posts that reached several hundred people from the ones that did
-not by roughly five to one. Likes do not separate them at all. A hook that wins
-the first three seconds and then loses the next twenty is a hook that shows up
-well in the first column and went nowhere.
+**Read all of them, and do not optimise the skip rate alone.** The videos that
+passed 500 views lost fewer people in the opening, held them longer, and were
+saved and sent more. A hook that wins three seconds and loses the next twenty
+went nowhere, and so did a good script nobody stayed to hear.
 
-So a good opening is one that sets up something the viewer stays for and wants
-to keep, not one that merely stops the scroll. The most reliable way to earn a
-save is to show the exact thing a developer would otherwise have to go and look
-up.
+**Sends are where this account is weakest**, about 5 per thousand against 30
+saves. People keep these videos and do not pass them on. A video gets sent when
+the viewer thinks of one particular person while watching it: the colleague who
+still pays for this, the friend with that graphics card, the team that had this
+outage. Find that person in the repository and write to what they would say.
 
 Two things to take from the list. Do not write a variation on any shape above: a
 viewer meets these in sequence and a repeated formula is visible by the third
@@ -275,6 +275,14 @@ characters -- this is validated, and a longer hook fails the run. It must make
     lost 80 percent of them, because nothing in it was about what the viewer
     would get.
 
+    **When the project replaces or changes something on the viewer's own
+    computer or phone, name that thing and give the one real figure that shows
+    the difference**, such as its size, its memory, its speed or its price
+    before and after. This is the shape of the most watched post here. Only a
+    figure the project or your research states, never one you worked out or
+    guessed, and when it is the project's own benchmark the voiceover says so.
+    With no such figure, name the thing and what the viewer can now do with it.
+
     Also return `hook_emphasis`: one to three words of the hook, the ones that
     carry the payoff, which are set in the accent colour.
 
@@ -297,12 +305,13 @@ spoken_script
     third.** This is the beat the script used to leave implied, and it is the
     difference between a video somebody watches and a video somebody keeps.
 
-    Measured over this account's 91 settled posts: saves per thousand viewers
-    separate the posts that reached several hundred people from the ones that
-    did not by roughly five to one, 17.8 against 3.4, while likes do not
-    separate them at all. Average watch time is the strongest predictor of
-    reach there is. Nobody saves a description of a repository. They save the
+    Nobody saves a description of a repository. They save the
     thing they expect to need on Tuesday.
+
+    **Say who it is for as a situation and not as a job title.** "Anyone on your
+    team who still reboots into Windows for one app" makes the viewer think of a
+    name, and that is the person they send it to. "Developers and data
+    scientists" makes them think of nobody. Do not ask them to share it.
 
     So name the change to their week. Not "it caches embeddings" but "you stop
     paying to re-embed the same corpus every deploy". Not "it has a CLI" but
@@ -672,11 +681,11 @@ def write_script(repo: RepoCandidate, cfg: Settings) -> tuple[VideoScript, dict[
     schema = VideoScript.model_json_schema()
     # What the last few videos scored. Best effort by design: a gateway that is
     # down costs this run its hindsight, which is what every run before had.
-    past = results.past_posts(cfg)
+    past = results.prompt_posts(cfg)
     if past:
         log.info(
-            "Carrying %d past results into the prompt, skip %.1f%% to %.1f%%",
-            len(past), past[0].skip_rate, past[-1].skip_rate,
+            "Carrying %d past results into the prompt, %d to %d views",
+            len(past), past[0].views, past[-1].views,
         )
     prompt = _build_prompt(repo, cfg, past)
 

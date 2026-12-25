@@ -412,10 +412,9 @@ SUBJECT_KEY = r"^(repo:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+|person:Q[0-9]+)$"
 class CoveredSubject(BaseModel):
     """A commitment to a subject, so a brand does not pick it again for a while.
 
-    Merged rather than replaced: the earlier `committed_at` wins, because a
-    later one would extend the cooldown by however long the two records
-    disagree. That is the rule `used_repos.json` already follows on the render
-    host, and the two have to agree.
+    The newest `committed_at` wins, because the cooldown counts from the last
+    time the audience saw the subject. That is the rule `used_repos.json`
+    follows on the render host, and the two have to agree.
     """
 
     model_config = ConfigDict(extra="forbid")

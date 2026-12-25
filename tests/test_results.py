@@ -549,18 +549,32 @@ def test_the_block_reaches_the_prompt(cfg):
 
 # --- The three numbers the loop is now scored on ----------------------------
 #
-# Skip rate was the only one until 2026-09-10. Over the 91 settled posts it is
-# the weakest of the three predictors of reach, so the line carries all three
-# and the block tells the model not to optimise the first alone.
+# Skip rate was the only one until 2026-09-10. Which number follows reach most
+# closely has changed since, so the line carries all of them.
+
+
+def test_the_prompt_gets_the_best_and_the_worst_by_views(cfg, build, monkeypatch):
+    """It used to get the ten lowest skip rates and be told to compare them
+    with the worst, which were not there."""
+    rows = [
+        {**result(f"a/{i}", 60.0, views=i * 100), "hook": f"h{i}", "readings": 5}
+        for i in range(1, 31)
+    ]
+    rows.append({**result("a/new", 60.0, views=1), "hook": "last night", "readings": 1})
+    monkeypatch.setattr(results.gateway, "fetch_results", lambda _cfg: rows)
+
+    got = [p.views for p in results.prompt_posts(cfg, build_dir=build)]
+
+    assert got == [3000, 2900, 2800, 2700, 2600, 2500, 2400, 2300, 600, 500, 400, 300, 200, 100]
 
 
 def test_the_line_carries_watch_time_and_saves():
     p = PastPost(
         repo_full_name="a/b", hook="a hook", skip_rate=48.1,
-        avg_watch_s=6.9, views=2000, saved=36,
+        avg_watch_s=6.9, views=2000, saved=36, shares=8,
     )
     assert p.saves_per_1k == 18.0
-    assert p.line == "48.1%   6.9s   18.0/1k  a hook"
+    assert p.line == " 2,000  48.1%   6.9s   18.0/1k    4.0/1k  a hook"
 
 
 def test_saves_are_absent_rather_than_zero_when_unmeasured():
@@ -583,7 +597,7 @@ def test_no_views_does_not_divide_by_zero():
 
 def test_the_block_says_not_to_optimise_skip_alone():
     block = _results_block(past(("a hook", 55.0)))
-    assert "do not optimise the first one alone" in block.lower()
+    assert "do not optimise the skip rate alone" in block.lower()
     assert "saved it" in block
 
 

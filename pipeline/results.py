@@ -38,6 +38,13 @@ log = logging.getLogger(__name__)
 # in it, and few enough that the block stays readable when a human reads the
 # prompt back to work out why a script came out the way it did.
 MAX_RESULTS = 10
+# What the prompt shows instead: the posts that travelled and the ones that did
+# not. It got the ten lowest skip rates until 2026-12-25, while being told to
+# compare the best with the worst, which it was never shown.
+PROMPT_BEST = 8
+PROMPT_WORST = 6
+# The same threshold `--cohorts` uses before it trusts a number.
+SETTLED_READINGS = 3
 
 
 @dataclass(frozen=True)
@@ -58,6 +65,8 @@ class PastPost:
     # "not measured" is a different claim.
     saved: int | None = None
     shares: int | None = None
+    # None when the gateway is too old to say, which is not "unsettled".
+    readings: int | None = None
 
     @property
     def saves_per_1k(self) -> float | None:
@@ -73,25 +82,31 @@ class PastPost:
         return self.saved / self.views * 1000
 
     @property
+    def shares_per_1k(self) -> float | None:
+        """Shares per thousand views, or None when they were not sent."""
+        if self.shares is None or self.views <= 0:
+            return None
+        return self.shares / self.views * 1000
+
+    @property
     def line(self) -> str:
-        """One post, scored on all three things that turned out to predict reach.
+        """One post: views, skip, watch, saves and shares per thousand, hook.
 
-        It was skip rate alone until 2026-09-10, which is what every analysis in
-        `IDEAS.md` was argued from and what the scriptwriter was shown. Measured
-        over the 91 settled posts, skip rate is the *weakest* of the three:
-        Spearman against views is -0.53 for skip, +0.70 for average watch, and
-        saves per thousand separate the posts over 500 views from the rest by
-        17.8 to 3.4, where likes per thousand do not separate them at all.
-
-        Skip rate stays, because it is the only one that scores the opening on
-        its own and the hook is what this list is for. The other two are here
-        because a hook that wins the first three seconds and loses the next
-        twenty is a hook this list used to report as a success.
+        Views are first because they are what the list is sorted on and what
+        the rest has to explain. Over the 99 posts to 2026-12-25 skip follows
+        views most closely (Spearman -0.66), then watch time (0.54), then saves
+        (0.36) and shares (0.35). In September skip was the weakest of them, so
+        no one number is worth writing down as the target.
         """
         watch = f"{self.avg_watch_s:4.1f}s"
-        saves = self.saves_per_1k
-        saved = "    -" if saves is None else f"{saves:5.1f}"
-        return f"{self.skip_rate:4.1f}%  {watch}  {saved}/1k  {self.hook}"
+        saved, shared = (
+            "    -" if rate is None else f"{rate:5.1f}"
+            for rate in (self.saves_per_1k, self.shares_per_1k)
+        )
+        return (
+            f"{self.views:6,}  {self.skip_rate:4.1f}%  {watch}  "
+            f"{saved}/1k  {shared}/1k  {self.hook}"
+        )
 
 
 def recipe(cfg: Settings) -> str:
@@ -327,8 +342,27 @@ def past_posts(
                 recipe=made_with,
                 saved=None if row.get("saved") is None else int(row["saved"]),
                 shares=None if row.get("shares") is None else int(row["shares"]),
+                readings=None if row.get("readings") is None else int(row["readings"]),
             )
         )
 
     out.sort(key=lambda p: p.skip_rate)
     return out[:limit]
+
+
+def prompt_posts(cfg: Settings, *, build_dir: Path | None = None) -> list[PastPost]:
+    """The posts that travelled furthest, then the ones that went nowhere.
+
+    Settled posts only. Last night's video has few views because it is new, and
+    in the bottom half it would teach the model to avoid a hook nobody has
+    judged yet.
+    """
+    posts = [
+        p
+        for p in past_posts(cfg, build_dir=build_dir, limit=1_000)
+        if p.readings is None or p.readings >= SETTLED_READINGS
+    ]
+    posts.sort(key=lambda p: p.views, reverse=True)
+    if len(posts) <= PROMPT_BEST + PROMPT_WORST:
+        return posts
+    return posts[:PROMPT_BEST] + posts[-PROMPT_WORST:]

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -251,6 +252,33 @@ class GitHubClient:
         """
         out = list(islice(self.iter_repositories(query, max_results=limit), limit))
         log.debug("query %r -> %d repos (quota left: %s)", query, len(out), self._last_remaining)
+        return out
+
+    def repo_ids(self, names: list[str]) -> dict[str, int]:
+        """GitHub's own id for each name, following renames and transfers.
+
+        GraphQL because it answers a hundred names in one request. A deleted
+        repo is null in the reply and is left out. Best effort: a failed page
+        costs its names, not the run.
+        """
+        out: dict[str, int] = {}
+        valid = [n for n in names if re.fullmatch(r"[\w.-]+/[\w.-]+", n)]
+        for start in range(0, len(valid), 100):
+            page = valid[start : start + 100]
+            fields = " ".join(
+                f'r{i}: repository(owner: "{owner}", name: "{name}") {{ databaseId }}'
+                for i, (owner, name) in enumerate(n.split("/") for n in page)
+            )
+            try:
+                resp = self._client.post("/graphql", json={"query": f"query {{ {fields} }}"})
+                resp.raise_for_status()
+                data = resp.json().get("data") or {}
+            except (httpx.HTTPError, ValueError) as exc:
+                log.warning("Could not resolve %d repo id(s): %s", len(page), exc)
+                continue
+            for i, name in enumerate(page):
+                if found := data.get(f"r{i}"):
+                    out[name] = found["databaseId"]
         return out
 
     def fetch_repo(self, full_name: str) -> dict[str, Any]:
