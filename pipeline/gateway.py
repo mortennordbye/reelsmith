@@ -44,6 +44,7 @@ log = logging.getLogger(__name__)
 # viewer is decided where the wording rules live rather than by a truncation
 # somewhere downstream.
 _TIKTOK_TITLE_LIMIT = 2_200
+_YOUTUBE_TITLE_LIMIT = 100
 
 _CTA_LINE_RE = re.compile(
     r"^\s*(?:comment\s+[A-Za-z0-9]{2,}|follow\s+(?:for|to|so|us|me|this|the\s+account))\b.*$",
@@ -183,6 +184,19 @@ def youtube_description(caption: str, link: str) -> str:
     tags = lines.pop() if lines and lines[-1].lstrip().startswith("#") else ""
     prose = "\n".join(lines).strip()
     return "\n\n".join(part for part in (prose, _repo_line(link), tags) if part)
+
+
+def youtube_title(hook: str, repo_full_name: str | None) -> str:
+    """The hook, then the project's name, so a search for the name finds it.
+
+    YouTube is the one destination people search. The hook stays whole and
+    first, because the feed cuts a title from the end.
+    """
+    name = (repo_full_name or "").rpartition("/")[2]
+    if not name or name.lower() in hook.lower():
+        return hook
+    whole = f"{hook} | {name}"
+    return whole if len(whole) <= _YOUTUBE_TITLE_LIMIT else hook
 
 
 def tiktok_title(caption: str, link: str) -> str:
