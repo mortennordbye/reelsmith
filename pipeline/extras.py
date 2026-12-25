@@ -65,6 +65,8 @@ _DECOR_NAME = re.compile(
     r"|qr ?code|wechat|alipay|donate|star ?history)(?![a-z])",
     re.IGNORECASE,
 )
+# An alt text longer than this describes the picture rather than naming it.
+MAX_LABEL_WORDS = 5
 # How many pictures the script is offered. A gallery README has forty.
 MAX_PICTURES = 8
 # Smaller than this is a thumbnail, and scaled up it is mush.
@@ -121,9 +123,14 @@ def _alt(m: re.Match[str]) -> str:
 
 
 def _decor(url: str, alt: str = "") -> bool:
-    """A badge, a logo or a chart: a picture of nothing the tool does."""
+    """A badge, a logo or a chart: a picture of nothing the tool does.
+
+    Only a short alt text names the picture. A long one describes what happens
+    in it, and "it ends on the logo" cost universal-modder its clip.
+    """
     name = url.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
-    return bool(_DECOR_HOST.search(url) or _DECOR_NAME.search(name) or _DECOR_NAME.search(alt))
+    label = alt if len(alt.split()) <= MAX_LABEL_WORDS else ""
+    return bool(_DECOR_HOST.search(url) or _DECOR_NAME.search(name) or _DECOR_NAME.search(label))
 
 
 def demo_urls(readme: str, full_name: str) -> list[str]:

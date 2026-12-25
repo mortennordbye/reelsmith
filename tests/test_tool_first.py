@@ -145,6 +145,8 @@ def test_webp_is_tried_after_what_surely_moves_and_decor_never():
     )
     assert extras.demo_urls(readme, "o/r") == [f"{RAW}/docs/demo.gif", f"{RAW}/docs/film.webp"]
     assert extras.demo_urls('<img alt="Acme logo" src="a/hero.gif">', "o/r") == []
+    told = '<img src="t.gif" alt="Six mods made by agents. It ends on the project logo.">'
+    assert extras.demo_urls(told, "o/r") == [f"{RAW}/t.gif"]
     assert extras.demo_urls('<img data-src="l.gif" src="b.gif">', "o/r") == [f"{RAW}/b.gif"]
     # Part of a longer word is not decor.
     assert extras.demo_urls("![](silicons.gif)", "o/r") == [f"{RAW}/silicons.gif"]
