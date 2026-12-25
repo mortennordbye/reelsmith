@@ -984,3 +984,16 @@ def test_a_gateway_that_cannot_answer_is_unknown_rather_than_empty(cfg, response
 
 def test_no_gateway_configured_reports_unknown_rather_than_none_registered(off):
     assert gateway.fetch_accounts(off) is None
+
+
+@pytest.mark.parametrize(
+    ("hook", "repo", "title"),
+    [
+        ("Explorer takes 366 MB", "Lemxy/WinRust", "Explorer takes 366 MB | WinRust"),
+        ("WinRust replaces Explorer", "Lemxy/WinRust", "WinRust replaces Explorer"),
+        ("A story about a person", None, "A story about a person"),
+        ("x" * 95, "a/long-name", "x" * 95),
+    ],
+)
+def test_the_short_carries_the_projects_name_when_it_fits(hook, repo, title):
+    assert gateway.youtube_title(hook, repo) == title

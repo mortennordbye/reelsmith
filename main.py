@@ -2647,6 +2647,7 @@ def _enqueue_youtube(
         )
         return None
     title = VideoScript.model_validate_json(script_path.read_text()).hook
+    title = gateway.youtube_title(title, repo_full_name)
 
     result = gateway.enqueue(
         video_name,
