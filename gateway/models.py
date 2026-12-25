@@ -8,7 +8,7 @@ naming the field, not as a row with an empty column in it.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -435,6 +435,15 @@ class QueueCancel(BaseModel):
 
     brand: str = Field(pattern=BRAND_NAME)
     repo_full_name: str = Field(min_length=3, max_length=200)
+
+
+class QueueSend(BaseModel):
+    """Publish these waiting posts of one brand now, without a slot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    brand: str = Field(pattern=BRAND_NAME)
+    ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1, max_length=8)
 
 
 class RunVideo(BaseModel):

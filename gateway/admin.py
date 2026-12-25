@@ -777,10 +777,6 @@ def _gauge_time(metric: Any) -> datetime | None:
 # --------------------------------------------------------------------------
 
 
-# Publishes started by hand, held only so the event loop cannot collect a task
-# nobody is awaiting. Discarded on completion; the row's state is the record.
-_in_flight: set[asyncio.Task] = set()
-
 
 async def _require_row(request: Request, queued_id: int) -> Any:
     row = await db.get_queued(request.app.state.db, queued_id)
@@ -910,21 +906,7 @@ async def publish_now(request: Request, queued_id: int) -> Any:
 
     claimed = await db.get_queued(request.app.state.db, queued_id)
     log.info("Queue %d published by hand from the admin UI", queued_id)
-    task = asyncio.create_task(
-        scheduler.publish_queued(
-            request.app.state.db,
-            request.app.state.graph,
-            request.app.state.cfg,
-            request.app.state.metrics,
-            account=account,
-            queued=claimed,
-        )
-    )
-    # Held so the loop cannot collect it mid-publish, and discarded when it is
-    # done. Without the reference this is a task that can vanish between the
-    # upload and the status poll.
-    _in_flight.add(task)
-    task.add_done_callback(_in_flight.discard)
+    scheduler.start_publish(request.app.state, account=account, queued=claimed)
     return _back(request)
 
 
@@ -994,20 +976,7 @@ async def publish_all_now(request: Request) -> Any:
             continue
 
         claimed = await db.get_queued(conn, int(row["id"]))
-        task = asyncio.create_task(
-            scheduler.publish_queued(
-                conn,
-                request.app.state.graph,
-                request.app.state.cfg,
-                request.app.state.metrics,
-                account=account,
-                queued=claimed,
-            )
-        )
-        # Held for the reason `publish_now` holds its one: without a reference
-        # this is a task that can vanish between the upload and the status poll.
-        _in_flight.add(task)
-        task.add_done_callback(_in_flight.discard)
+        scheduler.start_publish(request.app.state, account=account, queued=claimed)
         started.append(f"{account['platform']}:{row['id']}")
 
     log.info(

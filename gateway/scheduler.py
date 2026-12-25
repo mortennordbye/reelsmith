@@ -682,6 +682,27 @@ async def scheduler_loop(
         await asyncio.sleep(cfg.scheduler_interval_s)
 
 
+# Held so the loop cannot collect a publish midway, between the upload and the
+# status poll. Discarded when it is done.
+_in_flight: set[asyncio.Task] = set()
+
+
+def start_publish(state: Any, *, account: Any, queued: Any) -> None:
+    """Publish a row already claimed, in a task of its own.
+
+    An upload and its status poll run to minutes, longer than a request may be
+    held, so the row's state is the progress: `claimed`, then `published` or
+    `failed` with the reason.
+    """
+    task = asyncio.create_task(
+        publish_queued(
+            state.db, state.graph, state.cfg, state.metrics, account=account, queued=queued
+        )
+    )
+    _in_flight.add(task)
+    task.add_done_callback(_in_flight.discard)
+
+
 async def upcoming(
     conn: aiosqlite.Connection, cfg: GatewaySettings, account_id: str, *, moment: datetime | None
 ) -> list[tuple[Any, datetime | None]]:
