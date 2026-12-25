@@ -289,7 +289,7 @@ def test_the_newest_commitment_wins_on_a_conflict():
         covered=[covered_row("a/b", "2026-08-14"), covered_row("a/b", "2026-08-10")]
     )
 
-    assert row["covered_at"] == "2026-08-10"
+    assert row["covered_at"] == "2026-08-14"
 
 
 def test_the_last_publish_wins_when_a_repo_has_two():
