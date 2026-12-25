@@ -42,21 +42,26 @@ async def test_every_waiting_row_of_the_repo_goes_and_nothing_else_moves(live): 
 async def test_a_post_that_went_out_or_is_going_out_stays(live):  # noqa: F811
     http, conn = live
     await add(conn, "x", state="published")
+    await add(conn, "x", state="failed")
     await add(conn, "x", state="claimed", account=CHANNEL)
     await conn.execute(
         "UPDATE queued_posts SET claimed_at = ? WHERE state = 'claimed'", (db.iso(db.now()),)
     )
     await conn.commit()
 
-    assert (await cancel(http, "o/x")).json() == {"cancelled": []}
-    assert set((await states(conn)).values()) == {"published", "claimed"}
+    reply = (await cancel(http, "o/x")).json()
+
+    assert reply["cancelled"] == []
+    assert [row["account_id"] for row in reply["in_flight"]] == [CHANNEL]
+    left = await conn.execute_fetchall("SELECT state FROM queued_posts")
+    assert sorted(state for (state,) in left) == ["claimed", "failed", "published"]
 
 
 async def test_another_brand_and_a_missing_token_reach_nothing(live):  # noqa: F811
     http, conn = live
     await add(conn, "x")
 
-    assert (await cancel(http, "o/x", brand="someoneelse")).json() == {"cancelled": []}
+    assert (await cancel(http, "o/x", brand="someoneelse")).json()["cancelled"] == []
     refused = await http.post(
         "/api/queue/cancel", json={"brand": BRAND, "repo_full_name": "o/x"},
         headers={"Authorization": "Bearer wrong"},

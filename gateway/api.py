@@ -669,18 +669,27 @@ async def cancel_queued(request: Request, body: QueueCancel) -> dict:
     Named by brand and repo rather than by row id, because one video is a row
     per platform and cancelling only some of them publishes the rest. Nothing
     else in the brand's line moves. The cooldown stays; `--unmark` lifts it.
+
+    Drafts and approved posts only. A failed post or an old claim may be live
+    already, and a person reads that row in the panel first. `in_flight` names
+    what a slot is publishing now, since that one was not stopped.
     """
     conn = request.app.state.db
     wanted = body.repo_full_name.lower()
-    cancelled = []
+    cancelled, in_flight = [], []
+    waiting = (db.QUEUE_DRAFT, db.QUEUE_APPROVED, db.QUEUE_CLAIMED)
     for account_id in await db.accounts_for_brand(conn, body.brand):
-        for row in await db.queued_posts(conn, account_id=account_id):
+        for row in await db.queued_posts(conn, account_id=account_id, states=waiting):
             if str(row["repo_full_name"] or "").lower() != wanted:
                 continue
-            if await db.cancel_queued(conn, int(row["id"])):
-                cancelled.append({"id": row["id"], "account_id": account_id, "was": row["state"]})
+            one = {"id": row["id"], "account_id": account_id, "was": row["state"]}
+            stop = row["state"] != db.QUEUE_CLAIMED
+            if stop and await db.cancel_queued(conn, int(row["id"])):
+                cancelled.append(one)
+            else:
+                in_flight.append(one)
     log.info("Cancelled %d post(s) of %s for %s", len(cancelled), wanted, body.brand)
-    return {"cancelled": cancelled}
+    return {"cancelled": cancelled, "in_flight": in_flight}
 
 
 @router.get("/api/covered", dependencies=[Depends(require_token)])

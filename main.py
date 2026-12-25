@@ -385,14 +385,16 @@ def run(
         if gone is None:
             console.print(f"[bold red]The gateway could not cancel {cancel}.[/]")
             raise typer.Exit(1)
-        if not gone:
+        for row in gone["in_flight"]:
+            console.print(f"[bold red]#{row['id']} is being published and was not stopped.[/]")
+        if gone["cancelled"]:
+            ids = ", ".join(f"#{row['id']}" for row in gone["cancelled"])
+            console.print(
+                f"[bold green]Cancelled[/] {cancel} "
+                f"[dim]({ids}). Its cooldown stays; --unmark lifts it.[/]"
+            )
+        elif not gone["in_flight"]:
             console.print(f"[yellow]Nothing of {cancel} is waiting.[/]")
-            return
-        console.print(
-            f"[bold green]Cancelled[/] {cancel} [dim]({len(gone)} post(s): "
-            f"{', '.join('#' + str(row['id']) for row in gone)}). "
-            f"Its cooldown stays; --unmark lifts it.[/]"
-        )
         return
 
     if unmark:

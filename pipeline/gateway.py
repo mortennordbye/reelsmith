@@ -980,7 +980,7 @@ def forget_covered(
 
 def cancel_queued(
     cfg: Settings, repo_full_name: str, *, client: httpx.Client | None = None
-) -> list[dict] | None:
+) -> dict | None:
     """Take a repo's waiting posts out of this brand's line, on every platform.
 
     None means the gateway could not be asked, or is older than the route.
@@ -995,7 +995,8 @@ def cancel_queued(
                 json={"brand": cfg.brand, "repo_full_name": repo_full_name},
             )
             response.raise_for_status()
-            return list(response.json()["cancelled"])
+            body = response.json()
+            return {key: list(body[key]) for key in ("cancelled", "in_flight")}
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         log.warning("Could not cancel %s on the gateway: %s", repo_full_name, exc)
         return None
