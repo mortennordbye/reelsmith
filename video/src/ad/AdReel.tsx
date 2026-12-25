@@ -1081,7 +1081,8 @@ const DemoScene: React.FC<SceneProps> = (props) => {
   const { fps } = useVideoConfig();
   const d = scene.demo;
   if (!d) return <HeroScene {...props} />;
-  const maxH = 1060;
+  // A portrait phone clip at 1060 ran down behind the caption. This ends above four lines of it.
+  const maxH = 820;
   const w = Math.min(920, (maxH * d.w) / d.h);
   const h = (w * d.h) / d.w;
   const appear = tween(frame, 0, 18);
@@ -1103,7 +1104,7 @@ const DemoScene: React.FC<SceneProps> = (props) => {
         }}
       >
         <div style={{ height: 56, display: "flex", alignItems: "center", gap: 14, padding: "0 24px", borderBottom: `1px solid ${hair}`, fontFamily: font.mono, fontSize: 22, color: c.inkDim }}>
-          <span>{spec.repo.fullName}</span>
+          <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{spec.repo.fullName}</span>
           <span style={{ color: c.inkFaint }}>demo</span>
         </div>
         <div style={{ position: "relative", width: w, height: h }}>
@@ -1311,7 +1312,11 @@ export const AdReel: React.FC<VideoSpec> = (spec) => {
   const scenes = spec.scenes.filter((s) => s.fromFrame < endAt);
   const intro = scenes[0]?.fromFrame === 0 && scenes[0].kind === "screenshot" ? scenes[0].fromFrame + scenes[0].durationInFrames : 0;
   const lines = linesAfter(linesOf(words, endAt), intro).filter((l) => l.start < endAt);
-  const sceneAt = (f: number) => scenes.find((s) => f >= s.fromFrame && f < s.fromFrame + s.durationInFrames) ?? scenes[scenes.length - 1];
+  // The scene a line spends most of its time in, not the one it starts in. A cut
+  // can land a few frames after the first word, and the line then kept the old
+  // scene's place at the top and printed white over the next scene's README.
+  const shared = (s: Scene, l: { start: number; end: number }) => Math.min(l.end, s.fromFrame + s.durationInFrames) - Math.max(l.start, s.fromFrame);
+  const sceneOf = (l: { start: number; end: number }) => scenes.reduce<Scene | undefined>((best, s) => (best && shared(best, l) >= shared(s, l) ? best : s), undefined);
   const onPaper = scenes.some((s) => PAPER.has(s.kind) && frame >= s.fromFrame && frame < s.fromFrame + s.durationInFrames);
   const hookWords = spec.hook.split(/\s+/).map((t, i) => ({ t, at: 8 + i * 3 }));
 
@@ -1339,8 +1344,7 @@ export const AdReel: React.FC<VideoSpec> = (spec) => {
         </Sequence>
       ) : null}
       {lines.map((l, i) => {
-        // A few frames in, so a line that starts on a cut belongs to the scene it opens.
-        const s = sceneAt(l.start + 3);
+        const s = sceneOf(l);
         if (!s || (NO_CAPTION.has(s.kind) && saysTitle(s, l))) return null;
         return (
           <Sequence key={i} from={l.start} durationInFrames={Math.max(1, l.end - l.start)}>
