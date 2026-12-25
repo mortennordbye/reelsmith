@@ -8,6 +8,7 @@ opening was always a still page.
 from __future__ import annotations
 
 import subprocess
+import time
 
 import pytest
 from conftest import candidate, captions_from
@@ -143,6 +144,8 @@ def test_webp_is_tried_after_what_surely_moves_and_decor_never():
         ' ![build badge](https://x.io/a.gif) <img alt="d" src="docs/demo.gif">'
     )
     assert extras.demo_urls(readme, "o/r") == [f"{RAW}/docs/demo.gif", f"{RAW}/docs/film.webp"]
+    assert extras.demo_urls('<img alt="Acme logo" src="a/hero.gif">', "o/r") == []
+    assert extras.demo_urls('<img data-src="l.gif" src="b.gif">', "o/r") == [f"{RAW}/b.gif"]
     # Part of a longer word is not decor.
     assert extras.demo_urls("![](silicons.gif)", "o/r") == [f"{RAW}/silicons.gif"]
 
@@ -227,12 +230,36 @@ def test_a_clip_of_title_cards_does_not_open_the_video(tmp_path, monkeypatch, to
     assert main._clip_use({"file": "demo.mp4"}) == "later" and main._clip_use(None) == ""
 
 
-def test_a_picture_is_fetched_by_name_and_a_small_one_is_not_shown(tmp_path, monkeypatch, tools):
+def test_a_picture_is_fetched_by_name_and_one_that_would_not_read_is_not(tmp_path, monkeypatch):
     _webp(tmp_path / "app.webp", 1, (1200, 800))
     _webp(tmp_path / "tiny.webp", 1, (200, 100))
+    _webp(tmp_path / "page.webp", 1, (700, 4000))
     _served(monkeypatch, {p.name: p for p in tmp_path.glob("*.webp")})
-    readme = "![](app.webp) ![](tiny.webp)"
-    get = lambda name: extras.fetch_picture(readme, "o/r", name, tmp_path, tmp_path)  # noqa: E731
+    readme = "![](app.webp) ![](tiny.webp) ![](page.webp)"
+    get = lambda name: extras.fetch_picture(readme, "o/r", name, tmp_path)  # noqa: E731
     assert (get("app.webp")["w"], get("app.webp")["h"]) == (1200, 800)
     assert get("tiny.webp") is None
+    assert get("page.webp") is None
     assert get("invented.png") is None
+
+
+def test_a_converter_that_never_reads_is_stopped(tmp_path, monkeypatch):
+    stub = tmp_path / "ffmpeg"
+    stub.write_text("#!/bin/sh\nexec sleep 60\n")
+    stub.chmod(0o755)
+    _webp(tmp_path / "film.webp", 30)
+    monkeypatch.setattr(extras, "CONVERT_TIMEOUT_SECONDS", 0.5)
+    began = time.monotonic()
+    with pytest.raises((RuntimeError, OSError)):
+        extras._webp_to_mp4(tmp_path / "film.webp", tmp_path / "o.mp4", str(stub), None)
+    assert time.monotonic() - began < 20
+
+
+def test_the_page_beat_needs_the_whole_name():
+    from pipeline.spec import _page_beat
+
+    hud = {**HUD, "spoken_excerpt": "the exact cost"}
+    assert _page_beat(ad_script(hud).visual_cues, "act") is None
+    assert _page_beat(ad_script({**hud, "spoken_excerpt": "act runs it"}).visual_cues, "act") == 0
+    twice = ad_script({"kind": "demo"}, {"kind": "screenshot"})
+    assert _page_beat(twice.visual_cues, "act") == 0

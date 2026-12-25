@@ -991,7 +991,7 @@ def _device_data(
     wanted = next((c.picture for c in script.visual_cues if c.kind == CueKind.SCREEN), None)
     if wanted:
         meta = extras.fetch_picture(
-            repo.readme, repo.full_name, wanted, run_dir, cfg.video_dir, cfg.github_token
+            repo.readme, repo.full_name, wanted, run_dir, cfg.github_token
         )
         if meta:
             src = renderer.stage_asset(run_dir / meta["file"], cfg.video_dir, run_key)

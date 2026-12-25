@@ -13,12 +13,14 @@ logged and returns None, because a missing curve must never cost a night.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
 import re
 import shutil
 import subprocess
+import threading
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -45,7 +47,7 @@ MIN_DEMO_WIDTH = 400
 # which is how GitHub embeds an uploaded video in a README.
 _MEDIA = re.compile(
     r"""(?:!\[(?P<alt>[^\]]*)\]\(\s*<?(?P<md>[^)\s>]+)"""
-    r"""|<(?P<tag>img|video|source)\b[^>]*?\bsrc\s*=\s*["'](?P<html>[^"']+)["'](?P<rest>[^>]*)"""
+    r"""|<(?P<tag>img|video|source)\b[^>]*?\ssrc\s*=\s*["'](?P<html>[^"']+)["'](?P<rest>[^>]*)"""
     r"""|(?P<bare>https://github\.com/user-attachments/assets/[0-9a-f-]{36}))""",
     re.IGNORECASE,
 )
@@ -54,7 +56,7 @@ _WEBP = re.compile(r"\.webp(\?|#|$)", re.IGNORECASE)
 # What a README shows that is not the product. The clip opens the video, so a
 # spinning logo here would be the first thing a viewer sees.
 _DECOR_HOST = re.compile(
-    r"shields\.io|badge|trendshift\.io|star-history|contrib\.rocks|opencollective\.com"
+    r"shields\.io|badge\.|badgen|/badges?/|trendshift\.io|star-history|contrib\.rocks|opencollective\.com"
     r"|buymeacoffee|ko-fi\.com|producthunt\.com|hellogithub|komarev|readme-typing",
     re.IGNORECASE,
 )
@@ -67,6 +69,12 @@ _DECOR_NAME = re.compile(
 MAX_PICTURES = 8
 # Smaller than this is a thumbnail, and scaled up it is mush.
 MIN_PICTURE_WIDTH, MIN_PICTURE_HEIGHT = 600, 300
+# A phone screenshot is about 2.2 times as tall as wide. A whole page is more,
+# and fitted to the frame it is a strip nobody can read.
+MAX_PICTURE_TALL = 2.4
+# More than this is not a README picture, it is a way to fill the memory.
+MAX_PIXELS = 40_000_000
+CONVERT_TIMEOUT_SECONDS = 180
 
 
 def star_series(history_path: Path, full_name: str, stars: int, run_dir: Path) -> list[dict]:
@@ -106,6 +114,12 @@ def _absolute(url: str, full_name: str) -> str:
     return re.sub(r"https://github\.com/([^/]+/[^/]+)/blob/", r"https://github.com/\1/raw/", url)
 
 
+def _alt(m: re.Match[str]) -> str:
+    """The text beside a README picture, in either markup."""
+    hit = re.search(r"""\balt\s*=\s*["']([^"']*)["']""", m.group(0)) if m.group("tag") else None
+    return " ".join((hit.group(1) if hit else m.group("alt") or "").split())
+
+
 def _decor(url: str, alt: str = "") -> bool:
     """A badge, a logo or a chart: a picture of nothing the tool does."""
     name = url.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
@@ -123,7 +137,7 @@ def demo_urls(readme: str, full_name: str) -> list[str]:
     maybe: list[str] = []
     for m in _MEDIA.finditer(readme or ""):
         url = m.group("md") or m.group("html") or m.group("bare")
-        if not url or _decor(url, m.group("alt") or ""):
+        if not url or _decor(url, _alt(m)):
             continue
         # A video tag is a demo whatever its URL ends in: an uploaded video is a
         # user-attachments link with no extension at all.
@@ -147,10 +161,7 @@ def pictures(readme: str, full_name: str) -> list[dict[str, str]]:
         url = m.group("md") or m.group("html")
         if not url or tag in ("video", "source") or _MOTION.search(url):
             continue
-        alt = " ".join((m.group("alt") or "").split())
-        if not alt and tag == "img":
-            hit = re.search(r"""\balt\s*=\s*["']([^"']*)["']""", m.group(0) + m.group("rest"))
-            alt = " ".join(hit.group(1).split()) if hit else ""
+        alt = _alt(m)
         if _decor(url, alt) or re.search(r"\.svg(\?|#|$)", url, re.IGNORECASE):
             continue
         name = url.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
@@ -254,38 +265,57 @@ _ENCODE = [
 
 
 def _webp_to_mp4(raw: Path, out: Path, ffmpeg: str, env: dict[str, str] | None) -> None:
-    """ffmpeg cannot read an animated WebP, so Pillow reads it and ffmpeg encodes."""
+    """ffmpeg cannot read an animated WebP, so Pillow reads it and ffmpeg encodes.
+
+    The frames go over as PNG because Remotion's build has no raw video input.
+    The timer is what keeps this from costing a night: a write to a pipe nobody
+    reads blocks for ever, and this runs before the script on every video.
+    """
     from PIL import Image
 
     fps = 30
+    cmd = [
+        ffmpeg, "-y", "-loglevel", "error", "-f", "image2pipe", "-c:v", "png",
+        "-framerate", str(fps), "-i", "-", *_ENCODE, str(out),
+    ]
     with Image.open(raw) as im:
-        cmd = [
-            ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-            "-s", f"{im.width}x{im.height}", "-r", str(fps), "-i", "-", *_ENCODE, str(out),
-        ]
-        with subprocess.Popen(  # noqa: S603 - argv list, no shell
+        if im.width * im.height > MAX_PIXELS:
+            raise ValueError(f"{im.width}x{im.height} is too large to decode")
+        size = (min(1080, im.width), round(im.height * min(1080, im.width) / im.width))
+        proc = subprocess.Popen(  # noqa: S603 - argv list, no shell
             cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env=env,
-        ) as proc:
-            assert proc.stdin is not None
+        )
+        assert proc.stdin is not None
+        timer = threading.Timer(CONVERT_TIMEOUT_SECONDS, proc.kill)
+        timer.start()
+        try:
             written, until = 0, 0.0
-            try:
-                for n in range(im.n_frames):
-                    im.seek(n)
-                    frame = im.convert("RGBA")
-                    ground = Image.new("RGBA", frame.size, (13, 17, 23, 255))
-                    data = Image.alpha_composite(ground, frame).convert("RGB").tobytes()
-                    # Browsers hold a frame with no duration for a tenth of a second.
-                    until += (im.info.get("duration") or 100) / 1000
-                    while written < min(until, DEMO_SECONDS) * fps:
-                        proc.stdin.write(data)
-                        written += 1
-                    if until >= DEMO_SECONDS:
-                        break
-            finally:
-                proc.stdin.close()
-        if proc.returncode:
-            raise RuntimeError(f"ffmpeg exited {proc.returncode} on an animated WebP")
+            for n in range(im.n_frames):
+                im.seek(n)
+                frame = im.convert("RGBA").resize(size)
+                ground = Image.new("RGBA", size, (13, 17, 23, 255))
+                buf = io.BytesIO()
+                Image.alpha_composite(ground, frame).convert("RGB").save(
+                    buf, "PNG", compress_level=1
+                )
+                # Browsers hold a frame with no duration for a tenth of a second.
+                until += (im.info.get("duration") or 100) / 1000
+                while written < min(until, DEMO_SECONDS) * fps:
+                    proc.stdin.write(buf.getvalue())
+                    written += 1
+                if until >= DEMO_SECONDS:
+                    break
+            proc.stdin.close()
+            code = proc.wait()
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        finally:
+            timer.cancel()
+    if code:
+        raise RuntimeError(f"ffmpeg exited {code} on an animated WebP")
 
 
 def _opening_start(
@@ -305,7 +335,9 @@ def _opening_start(
         raw = subprocess.run(  # noqa: S603 - argv list, no shell
             [
                 ffmpeg, "-loglevel", "error", "-i", str(clip), "-r", str(rate), "-vf",
-                f"crop=iw*0.84:ih*0.84,scale={w}:{h},format=gray", "-f", "rawvideo", "-",
+                f"crop=iw*0.84:ih*0.84,scale={w}:{h},format=gray",
+                # Raw frames through the image pipe: Remotion's build has no rawvideo output.
+                "-c:v", "rawvideo", "-f", "image2pipe", "-",
             ],
             check=True, capture_output=True, timeout=60, env=env,
         ).stdout
@@ -397,7 +429,7 @@ def _convert_demo(
 
 
 def fetch_picture(
-    readme: str, full_name: str, name: str, run_dir: Path, video_dir: Path, token: str = ""
+    readme: str, full_name: str, name: str, run_dir: Path, token: str = ""
 ) -> dict | None:
     """One README picture by name, as a png beside the run. None shows the hero.
 
@@ -412,49 +444,40 @@ def fetch_picture(
                 return meta if meta.get("file") and out.exists() else None
         except (ValueError, AttributeError):
             pass
-    meta = _fetch_picture(readme, full_name, name, run_dir, video_dir, out, token)
+    meta = _fetch_picture(readme, full_name, name, run_dir, out, token)
     meta_path.write_text(json.dumps({"name": name, **(meta or {})}))
     return meta
 
 
 def _fetch_picture(
-    readme: str, full_name: str, name: str, run_dir: Path, video_dir: Path, out: Path, token: str
+    readme: str, full_name: str, name: str, run_dir: Path, out: Path, token: str
 ) -> dict | None:
     hit = next((p for p in pictures(readme, full_name) if p["name"] == name), None)
-    tools = _ffmpeg(video_dir)
-    if not hit or not tools:
+    if not hit:
         log.info("No picture %r for %s", name, full_name)
         return None
-    ffmpeg, ffprobe, env = tools
     raw = run_dir / "screen-source"
     try:
+        from PIL import Image
+
         if not _download(signed_attachment(hit["url"], full_name, token), raw):
             return None
-        subprocess.run(  # noqa: S603 - argv list, no shell
-            [
-                ffmpeg, "-y", "-loglevel", "error", "-i", str(raw), "-frames:v", "1",
-                "-vf", "scale='min(1840,iw)':-1", str(out),
-            ],
-            check=True, capture_output=True, timeout=60, env=env,
-        )
-        probe = json.loads(
-            subprocess.run(  # noqa: S603 - argv list, no shell
-                [
-                    ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                    "stream=width,height", "-of", "json", str(out),
-                ],
-                check=True, capture_output=True, text=True, timeout=30, env=env,
-            ).stdout
-        )
-        w, h = probe["streams"][0]["width"], probe["streams"][0]["height"]
+        with Image.open(raw) as im:
+            w, h = im.size
+            if w < MIN_PICTURE_WIDTH or h < MIN_PICTURE_HEIGHT or h > w * MAX_PICTURE_TALL:
+                log.info("Picture %s is %dx%d; it would not read on a phone", name, w, h)
+                return None
+            if w * h > MAX_PIXELS:
+                log.info("Picture %s is %dx%d; too large to decode", name, w, h)
+                return None
+            shown = im.convert("RGBA")
+            shown.thumbnail((1840, 1840))
+            shown.save(out)
+            w, h = shown.size
     except Exception as exc:  # noqa: BLE001 - a picture is optional
         log.warning("Picture %s of %s could not be fetched: %s", name, full_name, exc)
         out.unlink(missing_ok=True)
         return None
     finally:
         raw.unlink(missing_ok=True)
-    if w < MIN_PICTURE_WIDTH or h < MIN_PICTURE_HEIGHT:
-        log.info("Picture %s is %dx%d; too small to show", name, w, h)
-        out.unlink(missing_ok=True)
-        return None
     return {"name": name, "file": out.name, "w": w, "h": h}

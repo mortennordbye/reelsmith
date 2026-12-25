@@ -283,13 +283,17 @@ def _page_beat(cues: list[VisualCue], name: str) -> int | None:
     page belongs where the voice first names the tool. None when the script
     already asked for the page, or when that beat has something better to show.
     """
-    if not cues or any(c.kind == CueKind.SCREENSHOT for c in cues):
-        return None
-    if cues[0].kind == CueKind.DEMO:
+    if cues and cues[0].kind == CueKind.DEMO:
         return 0  # the clip is what just played
+    if any(c.kind == CueKind.SCREENSHOT for c in cues):
+        return None
     wanted = "".join(_norm_words(name.replace("-", " ").replace("_", " ")))
     for i, cue in enumerate(cues[:_PAGE_WITHIN]):
-        if wanted and wanted in "".join(_norm_words(cue.spoken_excerpt)):
+        words = _norm_words(cue.spoken_excerpt)
+        # Whole words, joined: "PixelPerch" is said as one word or as two, and
+        # a tool called act is not named by "the exact cost".
+        runs = {"".join(words[a:b]) for a in range(len(words)) for b in range(a + 1, a + 6)}
+        if wanted and wanted in runs:
             return i if cue.kind in _PAGE_CAN_REPLACE else None
     return None
 
