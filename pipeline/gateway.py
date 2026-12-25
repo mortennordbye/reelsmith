@@ -1002,6 +1002,27 @@ def cancel_queued(
         return None
 
 
+def send_queued(
+    cfg: Settings, ids: list[int], *, client: httpx.Client | None = None
+) -> dict | None:
+    """Publish waiting posts of this brand now. None when the gateway did not take it."""
+    if not _configured(cfg) or not cfg.brand:
+        return None
+    try:
+        with _borrow(client) as http:
+            response = http.post(
+                f"{cfg.gateway_url.rstrip('/')}/api/queue/publish",
+                headers=_headers(cfg),
+                json={"brand": cfg.brand, "ids": ids},
+            )
+            response.raise_for_status()
+            body = response.json()
+            return {key: list(body[key]) for key in ("started", "refused")}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        log.warning("Could not send %s on the gateway: %s", ids, exc)
+        return None
+
+
 def fetch_brand_settings(cfg: Settings, *, client: httpx.Client | None = None) -> dict | None:
     """This brand's settings row on the gateway, or None if there is none to read.
 

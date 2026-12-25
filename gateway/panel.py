@@ -114,6 +114,11 @@ PENDING_BY_PLATFORM = {db.PLATFORM_YOUTUBE: timedelta(hours=96)}
 RENDER_WARN_AFTER = timedelta(hours=30)
 RENDER_BAD_AFTER = timedelta(hours=54)
 RENDER_STOCKED_DAYS = 2.0
+# A brand the render host feeds every night runs with an empty queue by day: the
+# video is made at 02:00 and goes out at 08:10. Its queue is only a problem when
+# a slot is this close, or when no run has queued anything for it this recently.
+FED_WITHIN = timedelta(hours=30)
+FED_BY_THEN = timedelta(hours=2)
 PER_PAGE = 30
 
 LEVELS = ("bad", "warn", "info")
@@ -307,6 +312,9 @@ class Destination:
     token_days: float | None = None
     # Whole days since the oldest failed post failed, for "9 days ago".
     failed_days: int | None = None
+    # The next video is made before the next slot fires, so an empty queue now
+    # is how this brand works and not a decision for anyone.
+    refills: bool = False
     issues: list[Issue] = field(default_factory=list)
 
     @property
@@ -477,6 +485,16 @@ def _issues(dest: Destination, cfg: Any) -> list[Issue]:
             "or a slot on Setup.",
             brand, "setup", where,
         ))
+    elif dest.armed == 0 and dest.draft:
+        plural = "s wait" if dest.draft != 1 else " waits"
+        found.append(Issue(
+            "bad", "Approve", f"{dest.draft} draft{plural} for your yes on {{where}}",
+            "Nothing else is armed, so the next slot goes out empty. Approve one on Schedule, "
+            "or cancel it.",
+            brand, "schedule", where,
+        ))
+    elif dest.refills:
+        pass
     elif dest.armed == 0:
         found.append(Issue(
             "bad", "Empty", "Nothing armed on {where}",
@@ -503,9 +521,15 @@ async def load_destinations(
     """Every destination's state, from six grouped queries whatever the count."""
     depths = await db.queue_depth_by_account(conn)
     stale = await db.stale_claims_by_account(conn, moment=moment)
+    fed = await db.brands_fed_since(conn, moment - FED_WITHIN)
     slots: dict[str, int] = {}
+    soonest: dict[str, datetime] = {}
     for slot in await db.active_slots(conn):
-        slots[str(slot["account_id"])] = slots.get(str(slot["account_id"]), 0) + 1
+        account_id = str(slot["account_id"])
+        slots[account_id] = slots.get(account_id, 0) + 1
+        fires = schedule.next_fire(schedule.Slot.from_row(slot), moment)
+        if fires is not None:
+            soonest[account_id] = min(fires, soonest.get(account_id, fires))
     activity = await db.destination_activity(conn)
     tiktok_expiry = await db.tiktok_refresh_expiries(conn)
     failed_since = await db.failed_since_by_account(conn)
@@ -527,6 +551,8 @@ async def load_destinations(
                 last_published=db.parse_iso(seen.get("last_published_at")),
                 readings=int(seen.get("readings") or 0),
                 last_reading=db.parse_iso(seen.get("last_reading_at")),
+                refills=brand.name in fed
+                and (account_id not in soonest or soonest[account_id] - moment > FED_BY_THEN),
             )
             clock = dest.caps.token_clock
             expires = None

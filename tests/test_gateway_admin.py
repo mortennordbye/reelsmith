@@ -9,6 +9,7 @@ be publicly reachable for Meta to fetch media from it.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from gateway import db, schedule
+from gateway import db, schedule, scheduler
 from gateway.app import create_app
 from gateway.config import GatewayConfigError
 from tests.gateway_harness import (
@@ -581,6 +582,56 @@ async def test_publish_now_claims_the_row_without_waiting_for_a_slot(client):
     state = (await db.get_queued(app.state.db, queued_id))["state"]
     assert state in (db.QUEUE_CLAIMED, db.QUEUE_PUBLISHED, db.QUEUE_FAILED)
     assert state != db.QUEUE_APPROVED
+
+
+async def test_the_queue_token_sends_named_posts_now(client, monkeypatch):
+    """`--send`, so a post can go out without somebody at the panel."""
+    http, app = client
+    handed = []
+    monkeypatch.setattr(
+        scheduler, "start_publish", lambda _state, *, account, queued: handed.append(queued["id"])
+    )
+    draft, armed = (await queue(http))["id"], (await queue(http, approved=True))["id"]
+    waiting = (await queue(http, approved=True))["id"]
+
+    body = {"brand": "nightly", "ids": [draft, armed, armed]}
+    assert (await http.post("/api/queue/publish", json=body)).status_code == 401
+    sent = (await http.post("/api/queue/publish", headers=AUTH, json=body)).json()
+
+    assert [row["id"] for row in sent["started"]] == [draft, armed] and not sent["refused"]
+    assert handed == [draft, armed]
+    for queued_id in handed:
+        # Claimed first, so a slot firing now finds nothing to take.
+        assert (await db.get_queued(app.state.db, queued_id))["state"] == db.QUEUE_CLAIMED
+    assert (await db.get_queued(app.state.db, waiting))["state"] == db.QUEUE_APPROVED
+
+
+@pytest.mark.parametrize(
+    ("change", "brand", "why"),
+    [
+        ("UPDATE queued_posts SET state = 'published'", "nightly", "it is published"),
+        ("UPDATE queued_posts SET state = 'failed'", "nightly", "it is failed"),
+        ("UPDATE queued_posts SET container_id = 'c'", "nightly", "may be live"),
+        ("UPDATE accounts SET active = 0", "nightly", "is paused"),
+        ("UPDATE accounts SET active = active", "other", "not a post of other"),
+    ],
+)
+async def test_send_now_leaves_what_it_must_not_touch(client, change, brand, why):
+    http, app = client
+    queued_id = (await queue(http, approved=True))["id"]
+    await app.state.db.execute(change)
+    await app.state.db.commit()
+    before = (await db.get_queued(app.state.db, queued_id))["state"]
+
+    sent = (
+        await http.post(
+            "/api/queue/publish", headers=AUTH, json={"brand": brand, "ids": [queued_id, 999]}
+        )
+    ).json()
+
+    assert not sent["started"] and len(sent["refused"]) == 2
+    assert why in sent["refused"][0]["why"]
+    assert (await db.get_queued(app.state.db, queued_id))["state"] == before
 
 
 async def test_publish_now_arms_a_failed_row_first(client):
@@ -1509,6 +1560,60 @@ async def test_an_empty_queue_with_a_slot_is_a_decision_on_today(client):
     body = (await http.get("/admin/")).text
 
     assert "Nothing armed on Instagram" in body
+
+
+async def _fed(app, *, hours_ago: float, outcome: str = "queued") -> None:
+    ended = (db.now() - timedelta(hours=hours_ago)).isoformat()
+    await db.record_run(
+        app.state.db, brand="nightly", kind="episode", host="h", started_at=ended,
+        finished_at=ended, outcome="ok",
+        results=json.dumps([{"subject": "x", "outcome": outcome}]),
+    )
+
+
+@pytest.mark.parametrize(
+    ("slot_in", "fed_ago", "outcome", "alarm"),
+    [
+        (14, 14, "queued", False),  # made tonight, before the slot
+        (1, 23, "queued", True),  # the slot is here and the night made nothing
+        (14, 40, "queued", True),  # the last night that made one is too long ago
+        (14, 14, "skipped", True),  # it ran and queued nothing
+    ],
+)
+async def test_a_brand_fed_every_night_is_not_empty_by_day(
+    client, slot_in, fed_ago, outcome, alarm
+):
+    """The Whole Quote is made at 02:00 and posted at 08:10, so Today called it
+    empty every single afternoon."""
+    http, app = client
+    at = db.now() + timedelta(hours=slot_in)
+    await db.add_slot(
+        app.state.db, account_id=ACCOUNT, hour=at.hour, minute=at.minute, tz="UTC",
+        jitter_minutes=0,
+    )
+    await _fed(app, hours_ago=fed_ago, outcome=outcome)
+
+    assert ("Nothing armed on Instagram" in (await http.get("/admin/")).text) is alarm
+
+
+async def test_a_draft_in_an_unarmed_queue_asks_for_a_yes(client):
+    http, app = client
+    await db.add_slot(app.state.db, account_id=ACCOUNT, hour=8, minute=10, tz="UTC")
+    await queue(http)
+
+    body = (await http.get("/admin/")).text
+
+    assert "1 draft waits for your yes on Instagram" in body
+    assert "Nothing armed on Instagram" not in body
+
+
+async def test_a_paused_destination_is_not_a_decision_on_today(client):
+    http, app = client
+    await app.state.db.execute("UPDATE accounts SET active = 0")
+    await app.state.db.commit()
+
+    assert "is paused" not in (await http.get("/admin/")).text
+    assert "is paused" in (await http.get("/admin/b/nightly/")).text
 
 
 async def test_performance_scores_openings_on_instagram_only(client):

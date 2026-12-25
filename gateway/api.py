@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from gateway import db
+from gateway import db, scheduler
 from gateway.graph import GraphError
 from gateway.models import (
     BRAND_NAME,
@@ -37,6 +37,7 @@ from gateway.models import (
     PostRegistration,
     QueueCancel,
     Queued,
+    QueueSend,
     QueueSubmission,
     Registered,
     RenderedRepo,
@@ -690,6 +691,49 @@ async def cancel_queued(request: Request, body: QueueCancel) -> dict:
                 in_flight.append(one)
     log.info("Cancelled %d post(s) of %s for %s", len(cancelled), wanted, body.brand)
     return {"cancelled": cancelled, "in_flight": in_flight}
+
+
+@router.post("/api/queue/publish", dependencies=[Depends(require_token)])
+async def send_queued(request: Request, body: QueueSend) -> dict:
+    """Publish named posts of one brand now, for `--send`.
+
+    The panel's "Publish now" for the holder of the queue token, who can
+    already queue an armed post for the next slot. Stricter than the button,
+    since nobody reads the row first: only a draft or an approved post, never
+    one that failed or has an upload at the platform, and never on a paused
+    destination. Slots are not touched.
+
+    `refused` says why for each post left alone. It returns before the posts
+    exist, so the caller reads the queue for how they ended.
+    """
+    conn = request.app.state.db
+    started, refused = [], []
+    mine = set(await db.accounts_for_brand(conn, body.brand))
+    for queued_id in dict.fromkeys(body.ids):
+        row = await db.get_queued(conn, queued_id)
+        account = await db.get_account(conn, str(row["account_id"])) if row else None
+        why = ""
+        if row is None or account is None or str(row["account_id"]) not in mine:
+            why = f"not a post of {body.brand}"
+        elif row["state"] not in (db.QUEUE_DRAFT, db.QUEUE_APPROVED):
+            why = f"it is {row['state']}"
+        elif row["container_id"]:
+            why = "an upload exists at the platform and may be live"
+        elif not account["active"]:
+            why = f"{account['platform']} is paused"
+        else:
+            if row["state"] == db.QUEUE_DRAFT:
+                await db.set_queue_state(conn, queued_id, db.QUEUE_APPROVED, reset_attempts=True)
+            if not await db.claim_queued(conn, queued_id):
+                why = "a slot took it first"
+        if why:
+            refused.append({"id": queued_id, "why": why})
+            continue
+        claimed = await db.get_queued(conn, queued_id)
+        scheduler.start_publish(request.app.state, account=account, queued=claimed)
+        started.append({"id": queued_id, "platform": account["platform"]})
+    log.info("Send now for %s: started %s, refused %s", body.brand, started, refused)
+    return {"started": started, "refused": refused}
 
 
 @router.get("/api/covered", dependencies=[Depends(require_token)])

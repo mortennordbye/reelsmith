@@ -222,6 +222,10 @@ def run(
         str | None,
         typer.Option("--cancel", help="Take a repo's waiting posts out of the gateway's line"),
     ] = None,
+    send: Annotated[
+        str | None,
+        typer.Option("--send", help="Publish waiting posts now, by queue number: 1535,1536"),
+    ] = None,
     unmark: Annotated[
         str | None,
         typer.Option("--unmark", help="Clear a repo's cooldown"),
@@ -396,6 +400,24 @@ def run(
             )
         elif not gone["in_flight"]:
             console.print(f"[yellow]Nothing of {cancel} is waiting.[/]")
+        return
+
+    if send:
+        try:
+            wanted = [int(part.strip().lstrip("#")) for part in send.split(",")]
+        except ValueError:
+            console.print("[bold red]--send takes queue numbers, e.g. 1535,1536[/]")
+            raise typer.Exit(1) from None
+        sent = gateway.send_queued(cfg, wanted)
+        if sent is None:
+            console.print("[bold red]The gateway did not take it.[/]")
+            raise typer.Exit(1)
+        for row in sent["started"]:
+            console.print(f"[bold green]Publishing[/] #{row['id']} on {row['platform']}")
+        for row in sent["refused"]:
+            console.print(f"[yellow]#{row['id']} was not sent:[/] {row['why']}")
+        if sent["refused"]:
+            raise typer.Exit(1)
         return
 
     if unmark:

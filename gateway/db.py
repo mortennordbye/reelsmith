@@ -2858,6 +2858,19 @@ async def latest_run(conn: aiosqlite.Connection, brand: str) -> Any | None:
     )
 
 
+async def brands_fed_since(conn: aiosqlite.Connection, since: datetime) -> set[str]:
+    """Brands whose render host finished a run since then that queued a video."""
+    rows = await _all(
+        conn,
+        "SELECT brand, results FROM runs WHERE outcome = 'ok' AND finished_at >= ?",
+        (iso(since),),
+    )
+    return {
+        str(row["brand"]) for row in rows
+        if any(video.get("outcome") == "queued" for video in json.loads(row["results"] or "[]"))
+    }
+
+
 async def latest_runs(conn: aiosqlite.Connection) -> list[Any]:
     """The most recently started run for every brand that has one, by brand."""
     return await _all(
