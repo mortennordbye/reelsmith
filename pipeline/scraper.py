@@ -24,10 +24,12 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from config import Settings, get_settings, require_github_token
 from pipeline import gateway
 from pipeline.models import RepoCandidate
-from sources.github import GitHubClient, StarHistory
+from sources.github import GitHubClient, GitHubError, RateLimited, StarHistory
 from sources.hackernews import HackerNewsClient
 
 log = logging.getLogger(__name__)
@@ -464,15 +466,15 @@ def _normalise(values: list[float]) -> list[float]:
 
 
 # What this account's viewers stay for, learned from its own posts and not from
-# GitHub. Of 98 posts to 2026-12-25, the 37 whose description or topics matched
-# this passed 500 views 59 percent of the time, against 26 percent of the other
-# 61. It held in both halves of the period, 47 against 28 and then 70 against
-# 24. The words were chosen after reading the winners, so check it again with
-# posts made since.
+# GitHub. Of 98 posts to 2026-12-25, the 29 that match this and are not famous
+# passed 500 views 62 percent of the time, against 29 percent of the other 69.
+# It held in both halves of the period, 50 against 30 and then 71 against 28.
+# The words were chosen after reading the winners, so check it again with posts
+# made since.
 _OWN_MACHINE_RE = re.compile(
     r"\b(windows|macos|mac|linux|desktop|self.?host(ed|ing)?|local(ly)?|offline"
     r"|on.?device|gpu|cuda|vram|raspberry|emulator|wine|wi-?fi|iphone|android"
-    r"|homelab|docker|safari|hardware|assembly|bootable)\b",
+    r"|homelab|safari|hardware|assembly|bootable)\b",
     re.IGNORECASE,
 )
 # Over this many stars a repo is old news here: 8 of 34 passed 500 views, against
@@ -482,8 +484,13 @@ _FAME_BITE = 0.3
 
 
 def _is_own_machine(cand: RepoCandidate) -> bool:
-    """Whether the repo is about something the viewer's own computer can do."""
-    return bool(_OWN_MACHINE_RE.search(" ".join([cand.description, *cand.topics])))
+    """Whether the repo is about something the viewer's own computer can do.
+
+    Never a famous one. One fast repo flattens everybody else's velocity, and
+    then the flat score alone put `moby/moby` at one star a day over a breakout.
+    """
+    about = " ".join([cand.description, *cand.topics])
+    return cand.stars <= _FAMOUS_STARS and bool(_OWN_MACHINE_RE.search(about))
 
 
 def _shortlist(candidates: list[RepoCandidate], enrich_top: int) -> list[RepoCandidate]:
@@ -600,6 +607,24 @@ def _sync_covered(cfg: Settings, used: UsedRepos) -> None:
         )
 
 
+def _known_ids(path: Path) -> dict[str, int]:
+    """The name to id cache, or nothing when it is missing or damaged."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: found for name, found in data.items() if isinstance(found, int)}
+
+
+def other_names(cfg: Settings, full_name: str) -> list[str]:
+    """Names the same repo was made under, so `--unmark` can free all of them."""
+    known = _known_ids(cfg.repo_ids_path)
+    mine = known.get(full_name)
+    return [n for n, i in known.items() if i == mine and n != full_name] if mine else []
+
+
 def _taken_ids(cfg: Settings, gh: GitHubClient, names: set[str]) -> set[int]:
     """GitHub ids of repos we have made, so a renamed one is still recognised.
 
@@ -609,10 +634,7 @@ def _taken_ids(cfg: Settings, gh: GitHubClient, names: set[str]) -> set[int]:
     name is resolved once and kept.
     """
     path = cfg.repo_ids_path
-    try:
-        known: dict[str, int] = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        known = {}
+    known = _known_ids(path)
     if new := gh.repo_ids(sorted(names - known.keys())):
         known.update(new)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -625,7 +647,12 @@ def _taken_ids(cfg: Settings, gh: GitHubClient, names: set[str]) -> set[int]:
 def _enrich(
     cfg: Settings, gh: GitHubClient, hn: HackerNewsClient, cand: RepoCandidate
 ) -> None:
-    cand.readme = gh.fetch_readme(cand.full_name, cfg.readme_char_budget)
+    # One README GitHub will not serve costs that README. Raised, it ended the
+    # whole night's batch after the ranking was already done.
+    try:
+        cand.readme = gh.fetch_readme(cand.full_name, cfg.readme_char_budget)
+    except (httpx.HTTPError, GitHubError, RateLimited) as exc:
+        log.warning("No README for %s: %s", cand.full_name, exc)
     if story := hn.top_story_for_repo(cand.full_name):
         cand.hn_points, cand.hn_url = story
 

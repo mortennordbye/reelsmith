@@ -34,7 +34,7 @@ from config import Settings
 from pipeline import claude as claude_cli
 from pipeline import results
 from pipeline.models import RepoCandidate, VideoScript
-from pipeline.results import PastPost
+from pipeline.results import PROMPT_BEST, PastPost
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +141,8 @@ def _results_block(past: list[PastPost]) -> str:
     if not past:
         return ""
     lines = "\n".join(f"  {p.line}" for p in past)
-    best = min(p.skip_rate for p in past)
+    # The top of the list only, because the bottom is there as the bad example.
+    best = min(p.skip_rate for p in past[:PROMPT_BEST])
     # Whether the top of the list is worth learning from is a fact about the
     # numbers, so it is derived rather than written down. The prose used to say
     # "read the whole list as underperforming", which was true when every hook
@@ -168,7 +169,7 @@ its hook. The furthest travelled come first and the ones that went nowhere last.
 
 Educational videos in this format average 30 to 40 percent skip. {verdict}
 
-**Read all of them, and do not optimise the first one alone.** The videos that
+**Read all of them, and do not optimise the skip rate alone.** The videos that
 passed 500 views lost fewer people in the opening, held them longer, and were
 saved and sent more. A hook that wins three seconds and loses the next twenty
 went nowhere, and so did a good script nobody stayed to hear.

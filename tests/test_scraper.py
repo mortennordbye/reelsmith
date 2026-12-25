@@ -6,6 +6,7 @@ import json
 from datetime import date, timedelta
 from itertools import islice
 
+import httpx
 import pytest
 from conftest import candidate
 
@@ -200,6 +201,41 @@ def test_a_famous_repo_needs_more_than_its_name(tmp_path):
     ranked = score_candidates([famous, small], used_repos(tmp_path), TODAY)
 
     assert [c.full_name for c in ranked] == ["new/small", "old/giant"]
+
+
+def test_an_old_giant_gets_nothing_for_running_locally(tmp_path):
+    giant = candidate("old/giant", stars=72_000, velocity=1.0, topics=["self-hosted"])
+    fresh = candidate("new/thing", stars=10_000, velocity=120.0)
+    outlier = candidate("a/viral", stars=3_000, velocity=3_300.0)
+
+    ranked = score_candidates([giant, fresh, outlier], used_repos(tmp_path), TODAY)
+
+    assert ranked[-1].full_name == "old/giant"
+
+
+def test_one_readme_github_will_not_serve_does_not_end_the_batch():
+    class Broken:
+        def fetch_readme(self, name, budget):
+            raise httpx.ConnectError("502")
+
+    cand = candidate("a/b")
+    scraper._enrich(Settings(github_token="x"), Broken(), _NoHackerNews(), cand)
+    assert cand.readme == ""
+
+
+@pytest.mark.parametrize("text", ["[]", "null", "not json", '{"a/b": [1]}'])
+def test_a_damaged_id_cache_reads_as_empty(tmp_path, text):
+    path = tmp_path / "repo_ids.json"
+    path.write_text(text)
+    assert scraper._known_ids(path) == {}
+
+
+def test_unmark_can_find_a_renamed_repos_other_names(monkeypatch, tmp_path):
+    monkeypatch.setattr(Settings, "data_dir", property(lambda self: tmp_path))
+    (tmp_path / "repo_ids.json").write_text('{"a/x": 7, "b/x": 7, "c/y": 8}')
+    cfg = Settings(github_token="x")
+    assert scraper.other_names(cfg, "a/x") == ["b/x"]
+    assert scraper.other_names(cfg, "never/seen") == []
 
 
 def test_a_slow_repo_that_fits_still_gets_its_readme():

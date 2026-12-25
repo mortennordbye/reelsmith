@@ -394,6 +394,12 @@ def run(
         # cancelled, which is the rule it always had.
         gateway.forget_covered(cfg, f"repo:{unmark}")
         forgotten = gateway.forget_rendered(unmark, cfg)
+        # A renamed repo is blocked by its id, so every name it had has to go.
+        for name in scraper.other_names(cfg, unmark):
+            scraper.unmark_featured(cfg, name)
+            gateway.forget_covered(cfg, f"repo:{name}")
+            gateway.forget_rendered(name, cfg)
+            console.print(f"[dim]Also cleared its other name, {name}[/]")
         if was:
             console.print(f"[bold green]Cooldown cleared:[/] {unmark} [dim](was set {was})[/]")
         elif forgotten:

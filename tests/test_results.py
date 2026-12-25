@@ -597,7 +597,7 @@ def test_no_views_does_not_divide_by_zero():
 
 def test_the_block_says_not_to_optimise_skip_alone():
     block = _results_block(past(("a hook", 55.0)))
-    assert "do not optimise the first one alone" in block.lower()
+    assert "do not optimise the skip rate alone" in block.lower()
     assert "saved it" in block
 
 
