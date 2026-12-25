@@ -40,6 +40,7 @@ export const cueKindSchema = z.enum([
   "meter",
   "stars",
   "demo",
+  "screen",
   "hud",
   "glass",
 ]);
@@ -63,6 +64,15 @@ export const demoClipSchema = z.object({
   w: z.number().int().positive(),
   h: z.number().int().positive(),
   seconds: z.number().positive(),
+  /** Where this scene enters the clip, in seconds. */
+  start: z.number().nonnegative().default(0),
+});
+
+/** One of the README's own pictures of the product, staged by the pipeline. */
+export const pictureSchema = z.object({
+  src: z.string(),
+  w: z.number().int().positive(),
+  h: z.number().int().positive(),
 });
 
 /** A README block captured on its own, lines in the image's own pixels. */
@@ -105,7 +115,9 @@ export const sceneSchema = z.object({
   emphasis: z.array(z.string()).default([]),
   section: readmeSectionSchema.nullable().optional(),
   series: z.array(starPointSchema).optional(),
+  /** On an opening screenshot scene it plays instead of the hero. */
   demo: demoClipSchema.nullable().optional(),
+  picture: pictureSchema.nullable().optional(),
 });
 
 export const captionSchema = z.object({

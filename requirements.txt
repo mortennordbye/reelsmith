@@ -105,6 +105,8 @@ packaging==26.4
     #   onnxruntime
 phonemizer==3.6.0
     # via kokoro-onnx
+pillow==13.0.0
+    # via reelsmith (pyproject.toml)
 playwright==1.66.1
     # via reelsmith (pyproject.toml)
 propcache==0.5.4

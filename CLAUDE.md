@@ -167,6 +167,17 @@ hero when the data is missing. Two things about them are not obvious:
   no system ffmpeg, Remotion's bundled one converts it; it needs its own
   directory on the loader path and has no `fps` filter.
 
+**The project's own clip opens the video when it has one, since 2026-12-25**,
+and the project page follows on the beat that first names the tool
+(`_page_beat` in `pipeline/spec.py`). The clip rides on the opening
+`screenshot` scene as `demo`, so the cover, the hook and the classic fallback
+still read that scene's page image. It is fetched before the script is written,
+because the script is told whether there is one, and which README pictures a
+`screen` cue may name. Two things about the fetch are not obvious: a `.webp` is
+a clip or a still and only its header says which, and ffmpeg cannot decode a
+moving one, so Pillow does; and `start` skips a blank or title-only beginning,
+since the clip now holds the second that decides.
+
 Two things the first real render (antirez/ds4) got wrong, both fixed and both
 easy to reintroduce: **the ask always splits the timeline in this format**,
 because the end card starts there, and a last beat under the minimum scene

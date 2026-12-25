@@ -10,6 +10,7 @@ dependencies = [
     "tenacity>=9.0",          # retry/backoff for API rate limits
     "edge-tts>=7.0",          # voiceover synthesis
     "faster-whisper>=1.1",    # word-level timestamps without PyTorch
+    "pillow>=11",             # reads animated WebP demos, which ffmpeg cannot
     "playwright>=1.49",       # screenshots the GitHub page for the opening shot
     "kokoro-onnx>=0.4",       # default TTS: local, Apache-2.0, distinctive voices
     "soundfile>=0.12",        # writes Kokoro output

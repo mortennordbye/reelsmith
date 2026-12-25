@@ -184,6 +184,7 @@ class CueKind(StrEnum):
     METER = "meter"  # one ratio on a rail, with its scale
     STARS = "stars"  # the repo's real star curve; the pipeline supplies the data
     DEMO = "demo"  # the README's own GIF or video, playing in a window
+    SCREEN = "screen"  # one of the README's own pictures of the product, large
     HUD = "hud"  # readouts in a bracketed frame over the README hero
     GLASS = "glass"  # 2 or 3 frosted cards over the blurred README hero
 
@@ -228,6 +229,8 @@ class VisualCue(BaseModel):
     # readme: a short phrase copied from the README's rendered text. The
     # pipeline finds the block that holds it and captures that block.
     readme_text: str | None = None
+    # screen: the file name of one README picture, from the list in the prompt.
+    picture: str | None = None
 
 
 # How much each ad device can hold before it stops fitting a phone screen.
@@ -242,7 +245,7 @@ MAX_README_TEXT_CHARS = 120
 MAX_DIFF_LINES = 8
 MAX_DIFF_LINE_CHARS = 44
 # Devices that show one particular thing and would be the same frame twice.
-_ONCE_PER_SCRIPT = ("readme", "stars", "demo")
+_ONCE_PER_SCRIPT = ("readme", "stars", "demo", "screen")
 
 
 # The words that turn a diagram into a slide. Every one of these is a box an
@@ -466,6 +469,8 @@ class VideoScript(BaseModel):
             elif kind is CueKind.HUD:
                 if not 2 <= len(items) <= 4:
                     raise ValueError(f"a hud cue needs 2 to 4 items, got {len(items)}")
+            elif kind is CueKind.SCREEN and not (cue.picture or "").strip():
+                raise ValueError("a screen cue needs picture, a file name from the list")
             elif kind is CueKind.GLASS and not 2 <= len(items) <= 3:
                 raise ValueError(f"a glass cue needs 2 or 3 items, got {len(items)}")
             for item in items:
@@ -697,6 +702,17 @@ class DemoClip(BaseModel):
     w: int
     h: int
     seconds: float
+    # Where this scene enters the clip. The opening skips a blank first second,
+    # and a demo cue carries on from where the opening left.
+    start: float = 0.0
+
+
+class Picture(BaseModel):
+    """One of the README's own pictures, staged for a screen scene."""
+
+    src: str  # relative to video/public/
+    w: int
+    h: int
 
 
 class Scene(BaseModel):
@@ -722,8 +738,9 @@ class Scene(BaseModel):
     section: ReadmeSection | None = None
     # Filled by the pipeline, never by the model, so neither can be invented.
     series: list[StarPoint] = Field(default_factory=list)
+    # On the opening screenshot scene too: it then plays instead of the hero.
     demo: DemoClip | None = None
-
+    picture: Picture | None = None
 
 
 class RepoMeta(BaseModel):
