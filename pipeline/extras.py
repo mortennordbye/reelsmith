@@ -156,6 +156,15 @@ def demo_urls(readme: str, full_name: str) -> list[str]:
     return list(dict.fromkeys(sure))[:2] + list(dict.fromkeys(maybe))[:3]
 
 
+def clip_words(readme: str, name: str) -> str:
+    """What the README says its clip shows, by the clip's file name. "" if nothing."""
+    for m in _MEDIA.finditer(readme):
+        url = m.group("md") or m.group("html") or m.group("bare") or ""
+        if name and url.split("?")[0].rsplit("/", 1)[-1] == name:
+            return _alt(m)[:400]
+    return ""
+
+
 def pictures(readme: str, full_name: str) -> list[dict[str, str]]:
     """The README's still pictures that may show the product, for a screen cue.
 
