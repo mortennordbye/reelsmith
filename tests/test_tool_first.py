@@ -163,6 +163,15 @@ def test_pictures_are_named_stills_with_their_text():
     ]
 
 
+def test_the_writer_is_told_what_the_clip_shows():
+    """A hook about Portal 2 was set over a clip of GTA V."""
+    readme = '![x](a.png) <img src="docs/t.gif?raw=1" alt="Steve over\n Los Santos">'
+    assert extras.clip_words(readme, "t.gif") == "Steve over Los Santos"
+    assert extras.clip_words(readme, "") == "" == extras.clip_words(readme, "no.gif")
+    prompt = _build_prompt(candidate("a/b"), cfg("ad"), clip="opens", clip_words="Steve over LS")
+    assert "describes the clip as: Steve over LS" in prompt and "must not name" in prompt
+
+
 def test_the_prompt_says_what_can_be_shown():
     with_clip = _media_block("opens", [{"name": "app.png", "alt": "Main", "url": "u"}])
     assert "opens the video" in with_clip and "- app.png (Main)" in with_clip

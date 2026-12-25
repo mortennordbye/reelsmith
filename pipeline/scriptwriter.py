@@ -187,7 +187,7 @@ both.
 """
 
 
-def _media_block(clip: str, pictures: list[dict[str, str]]) -> str:
+def _media_block(clip: str, pictures: list[dict[str, str]], clip_words: str = "") -> str:
     """What the pipeline can show of this project, so the script asks for it.
 
     The script used to ask for a demo blind: 109 of 334 READMEs held one and
@@ -202,6 +202,8 @@ def _media_block(clip: str, pictures: list[dict[str, str]]) -> str:
             "it. Say the name in the second or third beat. The beat right after the opening",
             "is never a `demo`. One later `demo` cue carries the clip on, for the sentence",
             "that says how it is used.",
+            "The hook is read over this clip, so it must not name a product, a game or a",
+            "case the clip does not show.",
         ]
     elif clip:
         lines = [
@@ -210,6 +212,8 @@ def _media_block(clip: str, pictures: list[dict[str, str]]) -> str:
         ]
     else:
         lines = ["The README has no clip that can be shown, so do not use a `demo` cue."]
+    if clip and clip_words:
+        lines.append(f"The README describes the clip as: {clip_words}")
     if pictures:
         lines += [
             "",
@@ -231,6 +235,7 @@ def _build_prompt(
     *,
     clip: str = "",
     pictures: list[dict[str, str]] | None = None,
+    clip_words: str = "",
 ) -> str:
     facts = [
         f"Repository: {repo.full_name}",
@@ -265,7 +270,7 @@ this trending repository.
 
 ## README (may be truncated)
 {repo.readme or '(no README available)'}
-{_media_block(clip, pictures or []) if cfg.reel_format == "ad" else ""}
+{_media_block(clip, pictures or [], clip_words) if cfg.reel_format == "ad" else ""}
 ## What to produce
 
 hook
@@ -729,6 +734,7 @@ def write_script(
     *,
     clip: str = "",
     pictures: list[dict[str, str]] | None = None,
+    clip_words: str = "",
 ) -> tuple[VideoScript, dict[str, Any]]:
     """Generate the script. Returns (script, raw_envelope) so callers can
     persist the envelope for auditing -- it carries the web-search count and
@@ -743,7 +749,9 @@ def write_script(
             "Carrying %d past results into the prompt, %d to %d views",
             len(past), past[0].views, past[-1].views,
         )
-    prompt = _build_prompt(repo, cfg, past, clip=clip, pictures=pictures)
+    first = prompt = _build_prompt(
+        repo, cfg, past, clip=clip, pictures=pictures, clip_words=clip_words
+    )
 
     # The constraints the model most often trips on -- hook length, and the ban
     # on colons and dashes -- are pydantic validators, which JSON Schema cannot
@@ -776,7 +784,7 @@ def write_script(
                 "; ".join(e["msg"] for e in exc.errors()),
             )
             prompt = (
-                f"{_build_prompt(repo, cfg, past, clip=clip, pictures=pictures)}\n\n"
+                f"{first}\n\n"
                 f"## Your previous answer was rejected\n\n"
                 f"{json.dumps(payload, indent=2)}\n\n"
                 f"It failed validation:\n\n"
