@@ -421,7 +421,9 @@ const HeroScene: React.FC<SceneProps> = ({ scene, spec, hero }) => {
             left: 90,
             top: 300,
             width: 900,
-            maxHeight: 820,
+            // Room for a four line hook under it at the end of the push. At 820
+            // the first line of "WinRAR needs 380 GB" was white on a white README.
+            maxHeight: 730,
             borderRadius: 22,
             overflow: "hidden",
             boxShadow: "0 60px 140px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.08)",
