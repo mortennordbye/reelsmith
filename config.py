@@ -529,6 +529,10 @@ class Settings(BaseSettings):
         return self.data_dir / "used_repos.json"
 
     @property
+    def repo_ids_path(self) -> Path:
+        return self.data_dir / "repo_ids.json"
+
+    @property
     def ig_token_path(self) -> Path:
         """Where the live Instagram token lives. Gitignored with the rest of data/."""
         return self.data_dir / "ig_token.json"

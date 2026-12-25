@@ -175,13 +175,40 @@ def test_the_breakdown_explains_the_score(tmp_path):
 
     [scored] = score_candidates([cand], used_repos(tmp_path), TODAY)
 
-    multipliers = {"cooldown_multiplier", "theme_multiplier"}
-    parts = {"velocity", "stars", "hackernews", "readme"}
+    multipliers = {"cooldown_multiplier", "theme_multiplier", "fame_multiplier"}
+    parts = {"velocity", "own_machine", "hackernews", "readme"}
     assert set(scored.score_breakdown) == parts | multipliers
     components = {k: v for k, v in scored.score_breakdown.items() if k not in multipliers}
     assert scored.score == sum(components.values())
     # Hacker News saturates at 300 points; 600 must not count double.
     assert scored.score_breakdown["hackernews"] == 0.15
+
+
+def test_a_repo_for_your_own_machine_beats_an_equal_one(tmp_path):
+    agent = candidate("a/agent", velocity=100.0, description="Skills for coding agents")
+    local = candidate("b/local", velocity=100.0, description="Run big models on your own GPU")
+
+    ranked = score_candidates([agent, local], used_repos(tmp_path), TODAY)
+
+    assert [c.full_name for c in ranked] == ["b/local", "a/agent"]
+
+
+def test_a_famous_repo_needs_more_than_its_name(tmp_path):
+    famous = candidate("old/giant", stars=120_000, velocity=100.0)
+    small = candidate("new/small", stars=3_000, velocity=90.0)
+
+    ranked = score_candidates([famous, small], used_repos(tmp_path), TODAY)
+
+    assert [c.full_name for c in ranked] == ["new/small", "old/giant"]
+
+
+def test_a_slow_repo_that_fits_still_gets_its_readme():
+    fast = [candidate(f"f/{i}", velocity=100.0 - i) for i in range(4)]
+    fits = candidate("b/local", velocity=1.0, topics=["self-hosted"])
+
+    picked = scraper._shortlist([*fast, fits], 2)
+
+    assert [c.full_name for c in picked] == ["f/0", "f/1", "b/local"]
 
 
 def test_a_single_candidate_is_normalised_against_itself(tmp_path):
@@ -398,7 +425,7 @@ def test_a_batch_larger_than_the_default_enriches_the_whole_batch(monkeypatch):
     """The README shortlist is picked by velocity and the winners by score, so
     an unenriched repo can place inside the top N and be scripted from its one
     line description. Certain at --batch 15 against a constant 12."""
-    pool = [candidate(full_name=f"o/r{i}", score=1.0) for i in range(20)]
+    pool = [candidate(full_name=f"o/r{i}", score=1.0, readme="x") for i in range(20)]
     seen = _spy_collect(monkeypatch, pool)
 
     find_trending_repos(cfg=object(), count=15)
@@ -408,7 +435,7 @@ def test_a_batch_larger_than_the_default_enriches_the_whole_batch(monkeypatch):
 def test_a_small_batch_does_not_lower_the_ceiling(monkeypatch):
     """Enrichment costs a request each, so one video still shortlists 12 and
     picks the best of them rather than enriching exactly one."""
-    pool = [candidate(full_name=f"o/r{i}", score=1.0) for i in range(20)]
+    pool = [candidate(full_name=f"o/r{i}", score=1.0, readme="x") for i in range(20)]
     seen = _spy_collect(monkeypatch, pool)
 
     find_trending_repos(cfg=object(), count=1)
@@ -581,6 +608,7 @@ class _FakeGitHub:
     def __init__(self, supply: list[dict]):
         self.supply = supply
         self.consumed = 0
+        self.ids: dict[str, int] = {}
 
     def __enter__(self):
         return self
@@ -595,6 +623,9 @@ class _FakeGitHub:
 
     def fetch_readme(self, full_name, budget):
         return "# readme"
+
+    def repo_ids(self, names):
+        return {n: self.ids[n] for n in names if n in self.ids}
 
     @property
     def rate_limit_remaining(self):
@@ -655,6 +686,35 @@ def test_discovery_pages_past_a_slice_that_is_entirely_covered(monkeypatch, tmp_
     # Five per query, and the second query owes its own five, so the ten fresh
     # repos behind the covered slice are all reached.
     assert len(ranked) == 10
+
+
+def test_a_renamed_repo_is_still_the_one_we_made(monkeypatch, tmp_path, _discovery):
+    """`Lemxy/WinRust` came back as `The-Rustceeans/WinRust` and was made again."""
+    used = UsedRepos(tmp_path / "used_repos.json", cooldown_days=30)
+    used.mark_used("old/name", TODAY)
+    used.save()
+    gh = _FakeGitHub([
+        {**_search_item("new/name"), "id": 7},
+        {**_search_item("o/other"), "id": 8},
+        {**_search_item("o/other-stale"), "id": 8},
+    ])
+    gh.ids = {"old/name": 7}
+
+    ranked = _run_discovery(monkeypatch, gh)
+
+    assert [c.full_name for c in ranked] == ["o/other"]
+    assert json.loads((tmp_path / "repo_ids.json").read_text()) == {"old/name": 7}
+
+
+def test_a_winner_outside_the_shortlist_still_gets_its_readme(monkeypatch, _discovery):
+    bare = candidate("o/deep")
+    bare.score = 0.1
+    monkeypatch.setattr(scraper, "collect_candidates", lambda cfg, **kw: [bare])
+    monkeypatch.setattr(scraper, "GitHubClient", lambda token: _FakeGitHub([]))
+
+    [winner] = find_trending_repos(Settings(github_token="x"), count=1)
+
+    assert winner.readme == "# readme"
 
 
 def test_discovery_stops_at_the_target_rather_than_the_cap(monkeypatch, _discovery):

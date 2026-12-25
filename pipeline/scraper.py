@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -464,6 +463,41 @@ def _normalise(values: list[float]) -> list[float]:
     return [v / hi for v in values]
 
 
+# What this account's viewers stay for, learned from its own posts and not from
+# GitHub. Of 98 posts to 2026-12-25, the 37 whose description or topics matched
+# this passed 500 views 59 percent of the time, against 26 percent of the other
+# 61. It held in both halves of the period, 47 against 28 and then 70 against
+# 24. The words were chosen after reading the winners, so check it again with
+# posts made since.
+_OWN_MACHINE_RE = re.compile(
+    r"\b(windows|macos|mac|linux|desktop|self.?host(ed|ing)?|local(ly)?|offline"
+    r"|on.?device|gpu|cuda|vram|raspberry|emulator|wine|wi-?fi|iphone|android"
+    r"|homelab|docker|safari|hardware|assembly|bootable)\b",
+    re.IGNORECASE,
+)
+# Over this many stars a repo is old news here: 8 of 34 passed 500 views, against
+# 30 of 64 below it.
+_FAMOUS_STARS = 50_000
+_FAME_BITE = 0.3
+
+
+def _is_own_machine(cand: RepoCandidate) -> bool:
+    """Whether the repo is about something the viewer's own computer can do."""
+    return bool(_OWN_MACHINE_RE.search(" ".join([cand.description, *cand.topics])))
+
+
+def _shortlist(candidates: list[RepoCandidate], enrich_top: int) -> list[RepoCandidate]:
+    """Who is worth a README fetch: the fastest, and the fastest that fit.
+
+    On velocity alone a repo the fit score would lift into the batch arrives
+    there with no README, and the script is written from one line.
+    """
+    fastest = sorted(candidates, key=lambda c: c.velocity, reverse=True)
+    picked = fastest[:enrich_top]
+    fits = [c for c in fastest[enrich_top:] if _is_own_machine(c)]
+    return picked + fits[: enrich_top // 2]
+
+
 def score_candidates(
     candidates: list[RepoCandidate],
     used: UsedRepos,
@@ -479,26 +513,27 @@ def score_candidates(
         return []
 
     velocities = _normalise([c.velocity for c in candidates])
-    star_scores = _normalise([math.log10(max(c.stars, 1)) for c in candidates])
 
-    for cand, vel_n, star_n in zip(candidates, velocities, star_scores, strict=True):
+    for cand, vel_n in zip(candidates, velocities, strict=True):
         hn = min((cand.hn_points or 0) / 300.0, 1.0)
         readme = _readme_quality(cand.readme)
 
         breakdown = {
             "velocity": 0.55 * vel_n,
-            "stars": 0.20 * star_n,
+            "own_machine": 0.20 if _is_own_machine(cand) else 0.0,
             "hackernews": 0.15 * hn,
             "readme": 0.10 * readme,
         }
         penalty = used.penalty(cand.full_name, on)
         saturation = themes.penalty(cand) if themes else 1.0
+        fame = 1.0 - _FAME_BITE if cand.stars > _FAMOUS_STARS else 1.0
         cand.score_breakdown = {
             **breakdown,
             "cooldown_multiplier": penalty,
             "theme_multiplier": saturation,
+            "fame_multiplier": fame,
         }
-        cand.score = sum(breakdown.values()) * penalty * saturation
+        cand.score = sum(breakdown.values()) * penalty * saturation * fame
 
     return sorted(candidates, key=lambda c: c.score, reverse=True)
 
@@ -565,6 +600,36 @@ def _sync_covered(cfg: Settings, used: UsedRepos) -> None:
         )
 
 
+def _taken_ids(cfg: Settings, gh: GitHubClient, names: set[str]) -> set[int]:
+    """GitHub ids of repos we have made, so a renamed one is still recognised.
+
+    A repo keeps its id when it is renamed or transferred and loses its name,
+    which is the only thing the cooldown knew. Five repos went out twice that
+    way by 2026-12-25, `Lemxy/WinRust` among them. Ids never change, so each
+    name is resolved once and kept.
+    """
+    path = cfg.repo_ids_path
+    try:
+        known: dict[str, int] = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        known = {}
+    if new := gh.repo_ids(sorted(names - known.keys())):
+        known.update(new)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(known, indent=2, sort_keys=True))
+        tmp.replace(path)
+    return {known[n] for n in names if n in known}
+
+
+def _enrich(
+    cfg: Settings, gh: GitHubClient, hn: HackerNewsClient, cand: RepoCandidate
+) -> None:
+    cand.readme = gh.fetch_readme(cand.full_name, cfg.readme_char_budget)
+    if story := hn.top_story_for_repo(cand.full_name):
+        cand.hn_points, cand.hn_url = story
+
+
 def collect_candidates(
     cfg: Settings, *, enrich_top: int = _DEFAULT_ENRICH_TOP, on: date | None = None
 ) -> list[RepoCandidate]:
@@ -586,6 +651,8 @@ def collect_candidates(
     scanned = 0
 
     with GitHubClient(token) as gh:
+        taken = _taken_ids(cfg, gh, {n for n, _ in used.covered_now(today)} | set(rendered))
+        ids: set[int] = set()
         for query in _build_queries(cfg, today):
             # Counted per query, because the target is what each query owes.
             # Sharing one counter would let a productive first query satisfy
@@ -618,6 +685,12 @@ def collect_candidates(
                 if item["full_name"] in rendered:
                     already_built += 1
                     continue
+                # The same repo under a name it had before, or has since taken.
+                if (repo_id := item.get("id")) is not None:
+                    if repo_id in taken or repo_id in ids:
+                        already_built += 1
+                        continue
+                    ids.add(repo_id)
                 seen[item["full_name"]] = _to_candidate(item)
                 kept += 1
                 # Enough from this query. Every page we do not ask for is a
@@ -652,13 +725,10 @@ def collect_candidates(
                 cand.velocity = _cold_start_velocity(cand.stars, cand.age_days)
 
         # READMEs and HN cost a request each, so only enrich plausible winners.
-        # Rank by velocity first to decide who's worth the spend.
-        shortlist = sorted(seen.values(), key=lambda c: c.velocity, reverse=True)[:enrich_top]
+        shortlist = _shortlist(list(seen.values()), enrich_top)
         with HackerNewsClient() as hn_client:
             for cand in shortlist:
-                cand.readme = gh.fetch_readme(cand.full_name, cfg.readme_char_budget)
-                if story := hn_client.top_story_for_repo(cand.full_name):
-                    cand.hn_points, cand.hn_url = story
+                _enrich(cfg, gh, hn_client, cand)
 
     history.save()
     themes = ThemeSaturation.from_build_dir(cfg.build_dir, today)
@@ -734,12 +804,8 @@ def find_trending_repos(
     agents, which needs a record of recent themes rather than one ranking.
 
     **Enrichment has to cover the whole batch.** The shortlist that gets a
-    README is picked by velocity, while the final ranking is by score, where the
-    README is only a tenth and velocity is over half. So a repo can place inside
-    the top `count` by score without ever having been enriched, and the
-    scriptwriter then works from the one line description. Invisible at
-    `--batch 3` against the default of 12 and certain at `--batch 15`, which is
-    why the ceiling follows the batch rather than sitting at a constant.
+    README is picked before scoring, and theme spreading can then reach past
+    it, so any winner without one is enriched here.
     """
     cfg = cfg or get_settings()
     ranked = collect_candidates(cfg, enrich_top=max(_DEFAULT_ENRICH_TOP, count), on=on)
@@ -758,6 +824,13 @@ def find_trending_repos(
             "Every candidate scored zero, which means the pool is flat rather "
             "than empty. Widen BREAKOUT_WINDOW_DAYS in .env"
         )
+    # Theme spreading reaches far down the ranking, past everything the
+    # shortlist enriched. hugo and appwrite were scripted from one line each on
+    # 2026-12-24 that way.
+    if bare := [c for c in winners if not c.readme]:
+        with GitHubClient(require_github_token(cfg)) as gh, HackerNewsClient() as hn_client:
+            for cand in bare:
+                _enrich(cfg, gh, hn_client, cand)
     return winners
 
 

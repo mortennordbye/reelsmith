@@ -262,3 +262,23 @@ def test_a_flag_wins_over_the_brand(cfg, monkeypatch):
     monkeypatch.setattr(main.gateway, "fetch_brand_settings", lambda cfg: _row(max_queue=6))
 
     assert main._apply_brand(cfg, batch=2, max_queue=10) == (2, 10)
+
+
+def test_unmarking_a_person_clears_the_key_the_gateway_holds(cfg, monkeypatch, tmp_path):
+    """It sent `repo:person:Q5686`, which matched nothing, and a cancelled
+    episode kept its person out for the whole cooldown."""
+    from typer.testing import CliRunner
+
+    import main
+
+    asked = []
+    monkeypatch.setattr(type(cfg), "build_dir", property(lambda self: tmp_path))
+    monkeypatch.setattr(main, "resolve_account", lambda name: "x")
+    monkeypatch.setattr(main, "select_account", lambda name: cfg)
+    monkeypatch.setattr(
+        main.gateway, "forget_covered", lambda cfg, key: asked.append(key) or True
+    )
+
+    result = CliRunner().invoke(main.app, ["--unmark", "person:Q5686"])
+
+    assert asked == ["person:Q5686"], result.exception
