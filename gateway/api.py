@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from gateway import db, scheduler
+from gateway.config_slots import apply_config_slots
 from gateway.graph import GraphError
 from gateway.models import (
     BRAND_NAME,
@@ -321,6 +322,17 @@ async def put_brand_settings(request: Request, brand: str, body: BrandUpdate) ->
     return row
 
 
+async def _give_it_slots(request: Request) -> None:
+    """Give a destination registered just now its brand's slots.
+
+    The registration stands whatever happens here, and boot does this again.
+    """
+    try:
+        await apply_config_slots(request.app.state.db, request.app.state.cfg)
+    except Exception:  # noqa: BLE001 - see above
+        log.exception("Registered, but its slots could not be applied; a restart does it")
+
+
 @router.post("/api/accounts", response_model=Registered, dependencies=[Depends(require_token)])
 async def register_account(request: Request, body: AccountRegistration) -> Registered:
     app = request.app
@@ -334,6 +346,7 @@ async def register_account(request: Request, body: AccountRegistration) -> Regis
         brand=body.brand,
     )
 
+    await _give_it_slots(request)
     detail = "stored"
     if body.subscribe:
         # Without this the account produces no webhooks at all, and the failure
@@ -381,6 +394,7 @@ async def register_youtube_account(
     # The channel id only. Nothing about the secret or the refresh token
     # reaches a log line, here or anywhere.
     log.info("Registered the YouTube channel %s", body.channel_id)
+    await _give_it_slots(request)
     return Registered(detail=f"stored {body.channel_id}")
 
 
@@ -419,6 +433,7 @@ async def register_tiktok_account(
     # The open id only. Nothing about the secret or the refresh token reaches a
     # log line, here or anywhere.
     log.info("Registered the TikTok account %s", body.open_id)
+    await _give_it_slots(request)
     return Registered(detail=f"stored {body.open_id}")
 
 
@@ -452,6 +467,7 @@ async def register_facebook_account(
     # The Page id only. Nothing about the token reaches a log line, here or
     # anywhere.
     log.info("Registered the Facebook Page %s", body.page_id)
+    await _give_it_slots(request)
     return Registered(detail=f"stored {body.page_id}")
 
 
