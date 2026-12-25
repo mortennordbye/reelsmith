@@ -56,23 +56,29 @@ def pick(
     """
     done = set(exclude)
     cutoff = now - timedelta(days=MIN_AGE_DAYS)
-    pool: dict[str, dict] = {}
+    # One per repo first, and the latest: it is the one the account stands behind
+    # and the one the run folder holds. Filtering on age before this let an old
+    # post through on its own when the same repo went out again last week.
+    latest: dict[str, dict] = {}
     for row in rows:
         repo = str(row.get("repo_full_name") or "")
         when = _published(row)
+        if not repo or row.get("trial") or when is None:
+            continue
+        if repo not in latest or (_published(latest[repo]) or when) < when:
+            latest[repo] = row
+    pool: dict[str, dict] = {}
+    for repo, row in latest.items():
+        when = _published(row)
         if (
-            not repo
-            or repo in done
-            or row.get("trial")
+            repo in done
             or when is None
             or when > cutoff
             or int(row.get("readings") or 0) < SETTLED_AFTER
             or int(row.get("views") or 0) < MIN_VIEWS
         ):
             continue
-        # One per repo: the latest publish is the one the account stands behind.
-        if repo not in pool or (_published(pool[repo]) or when) < when:
-            pool[repo] = row
+        pool[repo] = row
     posts = list(pool.values())
     by_watch = sorted(posts, key=lambda r: -float(r.get("avg_watch_ms") or 0))
     by_saves = sorted(posts, key=lambda r: -saves_per_1k(r))

@@ -141,3 +141,11 @@ def test_the_run_folder_that_shipped_is_found_per_repo(tmp_path):
         (run / "repo.json").write_text(json.dumps({"full_name": "a/b"}))
         (run / "script.json").write_text(json.dumps({"hook": "h"}))
     assert results.run_dirs_by_repo(tmp_path)["a/b"].name == "a-b"
+
+
+def test_a_repo_that_went_out_again_last_week_is_not_picked_on_its_old_post():
+    """The run folder holds the new video, so the old post's numbers and hook
+    would go out on a video they do not belong to."""
+    rows = [post("o/a", days_ago=80, watch=99_000), post("o/a", days_ago=3)]
+
+    assert trial.pick(rows, now=NOW, count=1) == []
