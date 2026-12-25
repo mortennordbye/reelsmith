@@ -101,9 +101,15 @@ NAME_BLOCKLIST_RE = re.compile(
 # Never on an account nobody reviews. Letting any app on topic brought an adult
 # content client to sixth place the first time it ran.
 UNSAFE_RE = re.compile(
-    r"\b(hentai|porn\w*|nsfw|adult[- ]content|18\+|xxx|r18|onlyfans|nud(e|es|ity|ify)|undress"
-    r"|pirat\w*|warez|torrents?|keygen|crack(ed|s)?|cheats?|aimbot|wallhack|casino|gambling"
-    r"|stealer|keylogger|ransomware)\b|成人|色情|破解|外挂|(?<![a-z0-9])r-?18(?![a-z0-9])",
+    r"\b(\w*hentai\w*|porn\w*|nsfw|adult[- ]content|xxx|r18|onlyfans|nud(e|es|ity|ify)|undress"
+    r"|pira(t\w*|cy)|warez|torrents?|keygen|crack(ed|s)?|cheats?(?![- ]?sheet)|aimbot|wallhack"
+    r"|casino|gambling|\w*stealer|keylogger|ransomware"
+    r"|uncensored|18comic|jmcomic|missav|jav|rootkit|post-exploitation|phishing|0-?day|virus"
+    r"|llm[- ]jailbreak|jailbreak prompt|moviebox|anime-(download|stream)\w*|trial resets?"
+    r"|premium unlocks?|ipa decryption|export passwords)\b"
+    # An age limit, and not "iOS 18+" or "Node 18+".
+    r"|(?<!node )(?<!node\.js )(?<!ios )(?<!\w)18\+"
+    r"|成人|色情|破解|外挂|破甲|越狱|(?<![a-z0-9])r-?18(?![a-z0-9])",
     re.IGNORECASE,
 )
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")

@@ -839,10 +839,22 @@ def test_copyleft_is_for_apps_a_viewer_runs(item, passes):
         ("Offline gallery for Android", ["hentai"]),
         ("本地优先的 Windows 任务管理器 GPU", []),
         ("Aimbot for Windows games", []),
+        ("Waifu generator for Windows. 18+.", []),
+        ("Watch any film on Linux", ["piracy"]),
+        ("Offline reader for Android", ["hentai2read"]),
+        ("An infostealer for Windows", []),
+        ("A Linux command and control tool", ["rootkit"]),
     ],
 )
 def test_some_apps_never_reach_an_account_nobody_reviews(description, topics):
     assert not scraper._passes_hard_filters(_item("MIT", description, topics=topics))
+
+
+@pytest.mark.parametrize(
+    "description", ["A widget kit for iOS 18+ and iPhone", "An antivirus dashboard for Windows"]
+)
+def test_the_block_does_not_take_ordinary_apps_with_it(description):
+    assert scraper._passes_hard_filters(_item("MIT", description))
 
 
 def test_an_english_description_with_a_translation_still_passes():
