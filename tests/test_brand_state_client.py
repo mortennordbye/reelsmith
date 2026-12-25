@@ -70,11 +70,11 @@ def test_the_queue_ceiling_counts_one_destination_never_the_brand(cfg):
     seen = []
 
     def handler(request):
-        seen.append(dict(request.url.params))
+        seen.append(request.url.params.multi_items())
         return httpx.Response(200, json={"queue": [{"state": "approved"}, {"state": "draft"}]})
 
     assert gateway.fetch_pending_count(cfg, client=_client(handler)) == 2
-    assert seen == [{"account_id": IG}]
+    assert seen == [[("account_id", IG), ("state", "draft"), ("state", "approved")]]
 
 
 def test_an_account_with_no_instagram_counts_its_own_first_destination(cfg):
@@ -88,7 +88,7 @@ def test_an_account_with_no_instagram_counts_its_own_first_destination(cfg):
 
     gateway.fetch_pending_count(no_ig, client=_client(handler))
 
-    assert seen == [{"account_id": YT}]
+    assert [params["account_id"] for params in seen] == [YT]
 
 
 def test_env_wins_over_a_brand_setting(tmp_path):

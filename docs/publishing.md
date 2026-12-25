@@ -969,6 +969,14 @@ section is.
   zero renders, permanently, with every component still reporting healthy. The
   ceiling asks whether the feed is stocked far enough ahead, and the feed is
   Instagram.
+  It counts distinct videos in `draft` or `approved`, trials left out.
+- **The ceiling read 0 from the 200th post on, until 2026-12-25.**
+  `GET /api/queue` returned the oldest 200 rows per account, so on a long lived
+  account every row it sent was already published. The batch never stopped and
+  a video went out about 13 days after it was made. The route now sends every
+  row and says `complete`; `?state=` (repeatable) narrows it. A pipeline that
+  gets 200 rows or more without `complete` is talking to an older gateway and
+  reports the count as unknown, which refuses the batch.
 - **Cancelling is the only review left.** Nothing reads the script before it
   goes live. The validators still catch dashes and hype vocabulary; they cannot
   catch a claim that is wrong about the project. Cancelling in the admin UI

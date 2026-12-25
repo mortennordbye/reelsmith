@@ -827,6 +827,11 @@ async def open_db(path: Path) -> AsyncIterator[aiosqlite.Connection]:
         await conn.close()
 
 
+def _sql_limit(limit: int | None) -> int:
+    """`LIMIT ?` for an optional limit. SQLite reads a negative one as no limit."""
+    return -1 if limit is None else limit
+
+
 async def _all(conn: aiosqlite.Connection, sql: str, args: Iterable[Any] = ()) -> list[Any]:
     async with conn.execute(sql, tuple(args)) as cur:
         return list(await cur.fetchall())
@@ -1649,8 +1654,15 @@ async def queued_posts(
     *,
     account_id: str | None = None,
     states: Iterable[str] | None = None,
-    limit: int = 200,
+    limit: int | None = None,
 ) -> list[Any]:
+    """Queue rows in line order, all of them unless a caller asks for fewer.
+
+    There was a default limit of 200 here. The order puts the oldest rows
+    first, so the first destination past 200 posts answered with nothing but
+    history and its waiting posts vanished from every reader, the render
+    ceiling included.
+    """
     where, args = [], []
     if account_id:
         where.append("account_id = ?")
@@ -1660,7 +1672,7 @@ async def queued_posts(
         where.append(f"state IN ({','.join('?' * len(states))})")
         args.extend(states)
     clause = f"WHERE {' AND '.join(where)}" if where else ""
-    args.append(limit)
+    args.append(_sql_limit(limit))
     return await _all(
         conn,
         f"SELECT * FROM queued_posts {clause} ORDER BY position, id LIMIT ?",
@@ -2512,7 +2524,7 @@ async def record_rendered(
 async def rendered_repos_list(
     conn: aiosqlite.Connection,
     account_id: str | None = None,
-    limit: int = 500,
+    limit: int | None = None,
     *,
     include_unowned: bool = True,
 ) -> list[Any]:
@@ -2546,7 +2558,7 @@ async def rendered_repos_list(
         {clause}
         ORDER BY rendered_at LIMIT ?
         """,
-        [*args, limit],
+        [*args, _sql_limit(limit)],
     )
 
 
@@ -2602,7 +2614,7 @@ async def forget_rendered(
 
 
 async def covered_repos(
-    conn: aiosqlite.Connection, account_id: str | None = None, limit: int = 500
+    conn: aiosqlite.Connection, account_id: str | None = None, limit: int | None = None
 ) -> list[Any]:
     """Every repo this account has committed to, dated by its newest commitment.
 
@@ -2668,7 +2680,7 @@ async def covered_repos(
 
         ORDER BY covered_at DESC LIMIT ?
         """,
-        [*queue_args, *direct_args, limit],
+        [*queue_args, *direct_args, _sql_limit(limit)],
     )
 
     # The table from v23 holds what the queue cannot: `--posted` repos and the
