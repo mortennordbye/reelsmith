@@ -479,7 +479,10 @@ const StatementScene: React.FC<SceneProps> = ({ scene, words }) => {
 const PosterScene: React.FC<SceneProps> = ({ scene, words }) => {
   const frame = useCurrentFrame();
   const list = scene.bullets.slice(0, 4);
-  const size = fit(Math.max(...list.map((w) => w.length)), 200, 90, 920, 0.66);
+  // Capitals are not one width: M and W take about a third more, and counting
+  // letters alone put the S of "MANUALS" off the right edge.
+  const wide = (w: string) => w.length + (w.match(/[mw]/gi)?.length ?? 0) * 0.35;
+  const size = fit(Math.max(...list.map(wide)), 200, 80, 920, 0.72);
   const keys = new Set(scene.emphasis.flatMap((p) => p.split(/\s+/)).map(norm));
   const rowH = size * 1.02;
   const top = Math.max(720, 1580 - rowH * list.length);
