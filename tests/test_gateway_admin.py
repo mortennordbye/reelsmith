@@ -251,16 +251,28 @@ async def test_a_directly_published_post_is_covered_via_its_link(client):
     assert "DietrichGebert/ponytail" in await covered(http)
 
 
-async def test_the_earliest_commitment_wins(client):
+async def test_publishing_a_queued_post_does_not_move_its_cooldown(client):
     """A repo queued once and published later is one commitment, and the
     cooldown turned on at the first of the two."""
     http, app = client
     await queue(http)
+    await app.state.db.execute("UPDATE queued_posts SET media_id = '2'")
+    await app.state.db.commit()
     await db.register_post(
         app.state.db, media_id="2", account_id=ACCOUNT,
         keyword="UV", link=LINK, published_at="2099-01-01T00:00:00+00:00",
     )
     assert (await covered(http))["astral-sh/uv"] < "2099"
+
+
+async def test_covering_a_repo_again_moves_its_cooldown(client):
+    http, app = client
+    await queue(http)
+    await db.register_post(
+        app.state.db, media_id="another", account_id=ACCOUNT,
+        keyword="UV", link=LINK, published_at="2099-01-01T00:00:00+00:00",
+    )
+    assert (await covered(http))["astral-sh/uv"] > "2099"
 
 
 async def test_nothing_committed_is_an_empty_list(client):

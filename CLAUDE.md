@@ -385,9 +385,10 @@ fetch on its way to being dropped.
 - **It merges, it never replaces.** `main.py --posted` marks a repo the account
   published by hand and the gateway is never told, which is how
   `DietrichGebert/ponytail` got into the local store. Replacing would un-cover
-  exactly the posts that exist nowhere else. The earlier date wins on a
-  conflict, because taking the later one extends the cooldown by however long
-  the two records disagree.
+  exactly the posts that exist nowhere else. The newest date wins on a
+  conflict, because the cooldown counts from the last time the audience saw the
+  repo. The earliest won until 2026-12-25, and a second cooldown never started:
+  the sync put the first date back. Trial reposts are left out of the list.
 - **Committed, not published.** `db.covered_repos` cannot reuse
   `published_media`, which filters to `state = published` and would omit every
   post still in the line. The cooldown starts at enqueue, so a draft counts as

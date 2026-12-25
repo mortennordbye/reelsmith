@@ -2604,7 +2604,7 @@ async def forget_rendered(
 async def covered_repos(
     conn: aiosqlite.Connection, account_id: str | None = None, limit: int = 500
 ) -> list[Any]:
-    """Every repo this account has committed to, earliest commitment first.
+    """Every repo this account has committed to, dated by its newest commitment.
 
     The Mac's `data/used_repos.json` is the same list and is the one discovery
     actually reads, but it is a single JSON file on one laptop, outside git and
@@ -2630,10 +2630,13 @@ async def covered_repos(
     which is the opposite of rendering being free to throw away. They have
     their own list in `rendered_repos_list`.
 
+    **Trial reposts are left out.** A trial starts no cooldown, and with the
+    newest commitment winning its row would restart one.
+
     Incomplete by design: `main.py --posted` marks a repo the account posted by
     hand and never tells this service, so the Mac merges rather than replaces.
     """
-    queue_where = ["state != ?", "repo_full_name IS NOT NULL"]
+    queue_where = ["state != ?", "repo_full_name IS NOT NULL", "trial = 0"]
     queue_args: list[Any] = [QUEUE_CANCELLED]
     direct_where, direct_args = [], []
     if account_id:
@@ -2642,7 +2645,14 @@ async def covered_repos(
         direct_where.append("account_id = ?")
         direct_args.append(account_id)
 
-    direct_clause = f"WHERE {' AND '.join(direct_where)}" if direct_where else ""
+    # A queued post is registered again when it publishes, days after the
+    # enqueue that started its cooldown, and a trial must not start one at all.
+    # Either would move the date forward now that the newest one wins, so only
+    # posts the queue does not already answer for are read from here.
+    direct_where.append(
+        "media_id NOT IN (SELECT media_id FROM queued_posts WHERE media_id IS NOT NULL "
+        "AND (trial = 1 OR repo_full_name IS NOT NULL))"
+    )
     rows = await _all(
         conn,
         f"""
@@ -2654,9 +2664,9 @@ async def covered_repos(
 
         SELECT NULL, link, COALESCE(published_at, registered_at), 'direct'
         FROM posts
-        {direct_clause}
+        WHERE {' AND '.join(direct_where)}
 
-        ORDER BY covered_at LIMIT ?
+        ORDER BY covered_at DESC LIMIT ?
         """,
         [*queue_args, *direct_args, limit],
     )
@@ -2681,9 +2691,9 @@ async def covered_repos(
             table_args.append(brands[0])
     table_rows = await _all(conn, table_sql, table_args)
 
-    # Earliest wins: a repo queued once and published later is one commitment,
-    # and the cooldown turned on at the first of the two.
-    earliest: dict[str, dict[str, Any]] = {}
+    # Newest wins: a repo covered again months later is on cooldown from the
+    # second time.
+    newest: dict[str, dict[str, Any]] = {}
     candidates = [
         (row["repo_full_name"] or _repo_from_link(row["link"]), row["covered_at"], row["source"])
         for row in rows
@@ -2691,14 +2701,14 @@ async def covered_repos(
     for name, covered_at, source in candidates:
         if not name or not covered_at:
             continue
-        seen = earliest.get(name)
-        if seen is None or covered_at < seen["covered_at"]:
-            earliest[name] = {
+        seen = newest.get(name)
+        if seen is None or covered_at > seen["covered_at"]:
+            newest[name] = {
                 "repo_full_name": name,
                 "covered_at": covered_at,
                 "source": source,
             }
-    return sorted(earliest.values(), key=lambda r: r["covered_at"])[:limit]
+    return sorted(newest.values(), key=lambda r: r["covered_at"], reverse=True)[:limit]
 
 
 async def record_covered(
@@ -2711,8 +2721,10 @@ async def record_covered(
 ) -> bool:
     """Merge one commitment. Returns whether anything changed.
 
-    The earlier date wins and a later one is ignored, because taking the later
-    one extends the cooldown by however long the two records disagree.
+    The newest date wins and an older one is ignored, because the cooldown
+    counts from the last time the audience saw the subject. The earlier one won
+    until 2026-12-25, so a person's cooldown could only ever run once: after
+    their first 30 days The Whole Quote told the same story eleven times.
     """
     cur = await conn.execute(
         """
@@ -2721,7 +2733,7 @@ async def record_covered(
         ON CONFLICT (brand, subject_key) DO UPDATE SET
             committed_at = excluded.committed_at,
             source = excluded.source
-        WHERE excluded.committed_at < covered_subjects.committed_at
+        WHERE excluded.committed_at > covered_subjects.committed_at
         """,
         (brand, subject_key, committed_at, source),
     )
@@ -2745,7 +2757,7 @@ async def forget_covered(conn: aiosqlite.Connection, *, brand: str, subject_key:
 
 
 async def covered_subjects(conn: aiosqlite.Connection, brand: str) -> list[Any]:
-    """Every subject one brand has committed to, any kind, earliest first."""
+    """Every subject one brand has committed to, any kind, oldest first."""
     return await _all(
         conn,
         "SELECT subject_key, committed_at, source FROM covered_subjects "

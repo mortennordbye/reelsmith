@@ -1549,12 +1549,11 @@ def _show_history(cfg: Settings) -> None:
     # `_sync_covered`; a listing command has no business writing the store as a
     # side effect of being run, so it does the same merge and keeps it.
     #
-    # The earlier date wins on a conflict, matching `UsedRepos.merge`: taking the
-    # later one would extend the cooldown by however long the two disagree.
+    # The newest date wins on a conflict, matching `UsedRepos.merge`.
     covered = dict(scraper.covered_repos(cfg))
     for name, when in gateway.fetch_covered(cfg).items():
         day = when[:10]
-        if day and (name not in covered or day < covered[name]):
+        if day and (name not in covered or day > covered[name]):
             covered[name] = day
     rendered = gateway.fetch_rendered(cfg)
     readings = {
@@ -2589,7 +2588,7 @@ def _enqueue_run(
         subject = SubjectCandidate.model_validate_json((run_dir / "subject.json").read_text())
         if gateway.record_covered(cfg, subject.key, source="episode"):
             console.print(
-                f"[dim]{subject.name} is on cooldown for {cfg.repo_cooldown_days} days.[/]"
+                f"[dim]{subject.name} is on cooldown for {cfg.subject_cooldown_days} days.[/]"
             )
         else:
             console.print(
@@ -2931,7 +2930,7 @@ def _covered_push(cfg: Settings) -> None:
     """Copy this account's `used_repos.json` onto the gateway's cooldown table.
 
     One-shot, for the render host whose store holds `--posted` repos the
-    gateway never saw. The gateway keeps the earlier date for anything it
+    gateway never saw. The gateway keeps the newest date for anything it
     already covers, so running this twice, or after the queue already
     backfilled a repo, changes nothing that matters.
     """

@@ -206,9 +206,10 @@ class UsedRepos:
         rather than the truth. Replacing would un-cover exactly the posts that
         exist nowhere else and hand them straight back to discovery.
 
-        The earlier date wins on a conflict, because the cooldown starts at the
-        first commitment and taking the later one would extend it by however
-        long the two records disagree.
+        The newest date wins on a conflict, because the cooldown counts from the
+        last time the audience saw the repo. The earlier one won until
+        2026-12-25, which meant a repo covered a second time got its first date
+        back on the next sync and was free to be picked again the same week.
 
         Saves only when something changed, so a run against a gateway that
         agrees does not rewrite the file.
@@ -216,7 +217,7 @@ class UsedRepos:
         changed = []
         for full_name, covered_at in remote.items():
             mine = self._data.get(full_name)
-            if mine is not None and mine <= covered_at:
+            if mine is not None and mine >= covered_at:
                 continue
             self._data[full_name] = covered_at
             changed.append(full_name)

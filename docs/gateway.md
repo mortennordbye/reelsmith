@@ -56,7 +56,8 @@ merged 2026-09-13.
   episode, batch 1, queue 3.
 - **`covered_subjects` is the cooldown per brand, keyed on a subject**:
   `repo:<owner>/<name>` or `person:<wikidata id>`, so an episode's subject can
-  finally be put on cooldown. Merged, earliest date wins. Backfilled from the
+  finally be put on cooldown. Merged, newest date wins. People stay covered
+  for `SUBJECT_COOLDOWN_DAYS` (365), repos for `REPO_COOLDOWN_DAYS` (30). Backfilled from the
   queue through `accounts.brand` without changing it. `GET /api/covered` keeps
   its shape and folds the table in, so an older render host sees more rather
   than something different.

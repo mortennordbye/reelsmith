@@ -73,8 +73,8 @@ async def test_a_posted_repo_the_queue_never_saw_is_covered(client):
     assert "DietrichGebert/ponytail" in await covered(http)
 
 
-async def test_a_later_date_never_moves_a_commitment(client):
-    """Taking the later one would extend the cooldown by the disagreement."""
+async def test_covering_a_subject_again_restarts_its_cooldown(client):
+    """The earliest date used to win, so a second cooldown never started."""
     http, app = client
     await post(http, brand="b", subject_key="repo:a/b", committed_at="2026-08-01T00:00:00+00:00")
     later = await post(
@@ -84,10 +84,10 @@ async def test_a_later_date_never_moves_a_commitment(client):
         http, brand="b", subject_key="repo:a/b", committed_at="2026-07-01T00:00:00+00:00"
     )
 
-    assert "already covered" in later.json()["detail"]
-    assert "covered for b" in earlier.json()["detail"]
+    assert "covered for b" in later.json()["detail"]
+    assert "already covered" in earlier.json()["detail"]
     rows = await db.covered_subjects(app.state.db, "b")
-    assert [row["committed_at"][:10] for row in rows] == ["2026-07-01"]
+    assert [row["committed_at"][:10] for row in rows] == ["2026-09-01"]
 
 
 async def test_one_brands_commitment_does_not_cover_another(client):

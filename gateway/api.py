@@ -673,13 +673,13 @@ async def list_covered(
     back from until this.
     """
     ids = await _scope_ids(request, account_id, ig_user_id, brand)
-    earliest: dict[str, dict] = {}
+    newest: dict[str, dict] = {}
     for one in ids:
         for row in await db.covered_repos(request.app.state.db, one):
-            seen = earliest.get(row["repo_full_name"])
-            if seen is None or row["covered_at"] < seen["covered_at"]:
-                earliest[row["repo_full_name"]] = row
-    body: dict = {"covered": sorted(earliest.values(), key=lambda r: r["covered_at"])}
+            seen = newest.get(row["repo_full_name"])
+            if seen is None or row["covered_at"] > seen["covered_at"]:
+                newest[row["repo_full_name"]] = row
+    body: dict = {"covered": sorted(newest.values(), key=lambda r: r["covered_at"])}
     if brand is not None:
         body["subjects"] = [
             dict(row) for row in await db.covered_subjects(request.app.state.db, brand)
@@ -689,10 +689,10 @@ async def list_covered(
 
 @router.post("/api/covered", response_model=Registered, dependencies=[Depends(require_token)])
 async def record_covered(request: Request, body: CoveredSubject) -> Registered:
-    """Record a commitment, earliest date wins, never replacing.
+    """Record a commitment, newest date wins.
 
     What `--posted`, an episode's enqueue and the one-off import of the render
-    host's `used_repos.json` write. A later date for a subject already covered
+    host's `used_repos.json` write. An older date for a subject already covered
     changes nothing, and the reply says which happened.
     """
     committed = body.committed_at or db.now()
@@ -709,7 +709,7 @@ async def record_covered(request: Request, body: CoveredSubject) -> Registered:
         detail=(
             f"{body.subject_key} covered for {body.brand} from {committed.date()}"
             if changed
-            else f"{body.subject_key} was already covered for {body.brand} from an earlier date"
+            else f"{body.subject_key} was already covered for {body.brand} from a later date"
         )
     )
 
