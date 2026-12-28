@@ -4,7 +4,7 @@ aiosqlite==0.22.1
     # via -r gateway/requirements.in
 annotated-doc==0.0.7
     # via fastapi
-annotated-types==0.8.0
+annotated-types==0.9.0
     # via pydantic
 anyio==4.16.0
     # via
@@ -17,7 +17,7 @@ certifi==2026.11.20
     #   httpx
 click==8.5.1
     # via uvicorn
-fastapi==0.168.3
+fastapi==0.169.1
     # via -r gateway/requirements.in
 h11==0.16.0
     # via
@@ -50,7 +50,7 @@ pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.4
     # via -r gateway/requirements.in
-python-dotenv==1.2.4
+python-dotenv==1.2.5
     # via pydantic-settings
 python-multipart==0.0.37
     # via -r gateway/requirements.in
