@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # The account key arrives under either name for as long as a render host may be
 # older than this image. `account_id` is what it is called everywhere now; a
@@ -429,12 +429,23 @@ class CoveredSubject(BaseModel):
 
 
 class QueueCancel(BaseModel):
-    """Take one repo's waiting posts out of one brand's line."""
+    """Take waiting posts out of one brand's line, by repo or by row id.
+
+    Ids are for a video with no repo, an episode or an adopted film, which the
+    repo route can never name.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     brand: str = Field(pattern=BRAND_NAME)
-    repo_full_name: str = Field(min_length=3, max_length=200)
+    repo_full_name: str | None = Field(default=None, min_length=3, max_length=200)
+    ids: list[Annotated[int, Field(ge=1)]] | None = Field(default=None, min_length=1, max_length=60)
+
+    @model_validator(mode="after")
+    def _one_way_to_name_them(self) -> QueueCancel:
+        if (self.repo_full_name is None) == (self.ids is None):
+            raise ValueError("name the posts by repo_full_name or by ids, one of the two")
+        return self
 
 
 class QueueSend(BaseModel):

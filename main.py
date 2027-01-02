@@ -23,6 +23,7 @@
     python main.py --posted astral-sh/uv    start the 30-day cooldown
     python main.py --unmark astral-sh/uv    undo that
     python main.py --cancel astral-sh/uv    take its waiting posts out of the line
+    python main.py --cancel 1605,1606       the same for posts with no repo, by number
 
     python main.py --new-account <name>     make an empty accounts/<name>/ profile
 
@@ -220,7 +221,7 @@ def run(
     ] = None,
     cancel: Annotated[
         str | None,
-        typer.Option("--cancel", help="Take a repo's waiting posts out of the gateway's line"),
+        typer.Option("--cancel", help="Take waiting posts out of the line, by repo or by number"),
     ] = None,
     send: Annotated[
         str | None,
@@ -386,7 +387,15 @@ def run(
         return
 
     if cancel:
-        gone = gateway.cancel_queued(cfg, cancel)
+        # A repo always has a slash, so anything without one is queue numbers.
+        target: str | list[int] = cancel
+        if "/" not in cancel:
+            try:
+                target = [int(part.strip().lstrip("#")) for part in cancel.split(",")]
+            except ValueError:
+                console.print("[bold red]--cancel takes owner/repo or queue numbers[/]")
+                raise typer.Exit(1) from None
+        gone = gateway.cancel_queued(cfg, target)
         if gone is None:
             console.print(f"[bold red]The gateway could not cancel {cancel}.[/]")
             raise typer.Exit(1)

@@ -979,26 +979,30 @@ def forget_covered(
 
 
 def cancel_queued(
-    cfg: Settings, repo_full_name: str, *, client: httpx.Client | None = None
+    cfg: Settings, wanted: str | list[int], *, client: httpx.Client | None = None
 ) -> dict | None:
-    """Take a repo's waiting posts out of this brand's line, on every platform.
+    """Take waiting posts out of this brand's line.
+
+    A repo name takes that repo's posts on every platform. A list of queue
+    numbers takes those rows, for a video that has no repo.
 
     None means the gateway could not be asked, or is older than the route.
     """
     if not _configured(cfg) or not cfg.brand:
         return None
+    named = "repo_full_name" if isinstance(wanted, str) else "ids"
     try:
         with _borrow(client) as http:
             response = http.post(
                 f"{cfg.gateway_url.rstrip('/')}/api/queue/cancel",
                 headers=_headers(cfg),
-                json={"brand": cfg.brand, "repo_full_name": repo_full_name},
+                json={"brand": cfg.brand, named: wanted},
             )
             response.raise_for_status()
             body = response.json()
             return {key: list(body[key]) for key in ("cancelled", "in_flight")}
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        log.warning("Could not cancel %s on the gateway: %s", repo_full_name, exc)
+        log.warning("Could not cancel %s on the gateway: %s", wanted, exc)
         return None
 
 
